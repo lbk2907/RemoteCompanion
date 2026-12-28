@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "NVDARemoteCompanion"
+rootProject.name = "RemoteCompanion"
 include(":app")

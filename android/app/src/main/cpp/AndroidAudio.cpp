@@ -4,7 +4,7 @@
 #include <android/log.h>
 #include <string>
 
-#define TAG "NVDARemote/Audio"
+#define TAG "RemoteCompanion/Audio"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
 
 static jobject   s_audioRef     = nullptr;

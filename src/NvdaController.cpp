@@ -1,5 +1,6 @@
 #include "NvdaController.h"
 #include "Debug.h"
+#include "WideText.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -60,13 +61,6 @@ namespace {
         static const Client client;
         return client;
     }
-
-    std::wstring ToWide(const std::string& text) {
-        const int size = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), nullptr, 0);
-        std::wstring wide(size, L'\0');
-        MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), wide.data(), size);
-        return wide;
-    }
 }
 
 bool NvdaController::IsRunning() {
@@ -79,12 +73,12 @@ bool NvdaController::Speak(const std::string& text, bool interrupt) {
     if (interrupt) Cancel();
 
     if (client.speakSsml) {
-        const DWORD status = client.speakSsml(ToWide(ToSsml(text)).c_str(), SYMBOL_LEVEL_NONE,
+        const DWORD status = client.speakSsml(WideText::FromUtf8(ToSsml(text)).c_str(), SYMBOL_LEVEL_NONE,
                                               PRIORITY_NORMAL, TRUE);
         if (status == ERROR_SUCCESS) return true;
         // An NVDA older than 2024.1 has no SSML: it gets the plain text below.
     }
-    return client.speakText && client.speakText(ToWide(text).c_str()) == ERROR_SUCCESS;
+    return client.speakText && client.speakText(WideText::FromUtf8(text).c_str()) == ERROR_SUCCESS;
 }
 
 void NvdaController::Cancel() {

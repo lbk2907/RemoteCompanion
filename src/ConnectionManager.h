@@ -64,13 +64,16 @@ public:
     void Disconnect();
     // Ends the connection attempts for good, from any thread, without waiting for the one under way.
     void Abort() { StopWanting(); }
-    // Called when a connection is lost, not when it is closed on request.
+    bool WasAborted() const { return !m_wantsConnection; }
+    // Called when a connection is lost, not when it is closed on request, and when the attempts to get it back end.
     void SetDisconnectCallback(std::function<void()> callback) { m_disconnectCallback = std::move(callback); }
     void SetReconnectCallback(std::function<void()> callback) { m_reconnectCallback = std::move(callback); }
     std::shared_ptr<NetworkClient> GetClient() { return m_client; }
     std::string GetShortcut() const { return m_params.shortcut; }
     bool IsConnected() const;
-    bool IsRetrying() const { return m_reconnectThread.joinable() && m_wantsConnection && !m_keyRefused && !IsConnected(); }
+    bool IsRetrying() const {
+        return m_reconnectThread.joinable() && m_wantsConnection && !m_keyRefused && !IsConnected();
+    }
     std::string LastError() const;
     void SetSpeechEnabled(bool enabled) { m_speechEnabled = enabled; }
     void SetMuteOnLocalControl(bool enabled) { m_muteOnLocalControl = enabled; }

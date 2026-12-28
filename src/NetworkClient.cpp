@@ -76,7 +76,8 @@ bool NetworkClient::SendRawMessage(const std::string& message) {
 }
 
 bool NetworkClient::SendJsonMessage(const json& message) {
-    return SendRawMessage(message.dump());
+    // Text that is not UTF-8 has to be replaced: otherwise it ends the program.
+    return SendRawMessage(message.dump(-1, ' ', false, json::error_handler_t::replace));
 }
 
 void NetworkClient::SetMessageHandler(std::function<void(const std::string&)> handler) {

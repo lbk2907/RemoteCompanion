@@ -3,12 +3,23 @@
 #ifdef _WIN32
 #include <windows.h>
 
-std::string Clipboard::GetText() {
-    if (!OpenClipboard(nullptr)) return {};
+// Only one program can have the clipboard open. The others need it for a moment only, so it is worth trying again.
+static bool OpenWhenFree() {
+    constexpr int TRIES = 20;
+    constexpr DWORD TRY_EVERY_MS = 25;
+    for (int i = 0; i < TRIES; i++) {
+        if (OpenClipboard(nullptr)) return true;
+        Sleep(TRY_EVERY_MS);
+    }
+    return false;
+}
+
+std::optional<std::string> Clipboard::GetText() {
+    if (!OpenWhenFree()) return std::nullopt;
     HANDLE hData = GetClipboardData(CF_UNICODETEXT);
-    if (!hData) { CloseClipboard(); return {}; }
+    if (!hData) { CloseClipboard(); return ""; }
     wchar_t* pwstr = static_cast<wchar_t*>(GlobalLock(hData));
-    if (!pwstr) { CloseClipboard(); return {}; }
+    if (!pwstr) { CloseClipboard(); return ""; }
     int size = WideCharToMultiByte(CP_UTF8, 0, pwstr, -1, nullptr, 0, nullptr, nullptr);
     std::string result;
     if (size > 1) {
@@ -20,19 +31,21 @@ std::string Clipboard::GetText() {
     return result;
 }
 
-void Clipboard::SetText(const std::string& text) {
+bool Clipboard::SetText(const std::string& text) {
     int wsize = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, nullptr, 0);
-    if (wsize <= 0) return;
+    if (wsize <= 0) return false;
     HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, static_cast<SIZE_T>(wsize) * sizeof(wchar_t));
-    if (!hMem) return;
+    if (!hMem) return false;
     wchar_t* pwstr = static_cast<wchar_t*>(GlobalLock(hMem));
-    if (!pwstr) { GlobalFree(hMem); return; }
+    if (!pwstr) { GlobalFree(hMem); return false; }
     MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, pwstr, wsize);
     GlobalUnlock(hMem);
-    if (!OpenClipboard(nullptr)) { GlobalFree(hMem); return; }
+    if (!OpenWhenFree()) { GlobalFree(hMem); return false; }
     EmptyClipboard();
-    if (!SetClipboardData(CF_UNICODETEXT, hMem)) GlobalFree(hMem);
+    const bool done = SetClipboardData(CF_UNICODETEXT, hMem) != nullptr;
+    if (!done) GlobalFree(hMem);
     CloseClipboard();
+    return done;
 }
 
 #else
@@ -58,15 +71,15 @@ static bool RunPipeIn(const char* cmd, const std::string& data) {
     return pclose(pipe) == 0;
 }
 
-std::string Clipboard::GetText() {
+std::optional<std::string> Clipboard::GetText() {
     std::string result = RunPipeOut("xclip -selection clipboard -o 2>/dev/null");
     if (result.empty()) result = RunPipeOut("xsel --clipboard --output 2>/dev/null");
     return result;
 }
 
-void Clipboard::SetText(const std::string& text) {
-    if (!RunPipeIn("xclip -selection clipboard 2>/dev/null", text))
-        RunPipeIn("xsel --clipboard --input 2>/dev/null", text);
+bool Clipboard::SetText(const std::string& text) {
+    return RunPipeIn("xclip -selection clipboard 2>/dev/null", text) ||
+           RunPipeIn("xsel --clipboard --input 2>/dev/null", text);
 }
 
 #endif

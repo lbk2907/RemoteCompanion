@@ -9,40 +9,22 @@ plugins {
     alias(libs.plugins.ktfmt)
 }
 
-private val defaultVersionName = "1.0.0"
-
-private fun resolveVersionName(): String {
+// compiler.py names what it makes after the same file.
+val appVersionName =
     providers
-        .environmentVariable("APP_VERSION_NAME")
-        .orNull
-        ?.takeIf { it.isNotBlank() }
-        ?.let {
-            return it.removePrefix("v")
-        }
-    val tag = runCatching {
-        providers
-            .exec {
-                commandLine("git", "describe", "--tags", "--abbrev=0")
-                isIgnoreExitValue = true
-            }
-            .standardOutput
-            .asText
-            .get()
-            .trim()
-    }
-        .getOrDefault("")
-    return tag.takeIf { it.isNotEmpty() }?.removePrefix("v") ?: defaultVersionName
-}
+        .fileContents(rootProject.layout.projectDirectory.file("../VERSION"))
+        .asText
+        .get()
+        .trim()
 
-private fun resolveVersionCode(versionName: String): Int = runCatching {
-    val parts = versionName.split('.')
-    fun part(i: Int) = parts.getOrNull(i)?.takeWhile(Char::isDigit)?.toIntOrNull() ?: 0
-    part(0) * 10_000 + part(1) * 100 + part(2)
-}
-    .getOrDefault(1)
-
-val appVersionName = resolveVersionName()
-val appVersionCode = resolveVersionCode(appVersionName)
+// A date and the build of that day: 26.12.28-1 is 26122801. Android only puts an app over one with
+// a lower number.
+val appVersionCode =
+    Regex("""(\d{2})\.(0[1-9]|1[0-2])\.(0[1-9]|[12]\d|3[01])-([1-9]\d?)""")
+        .matchEntire(appVersionName)
+        ?.destructured
+        ?.let { (year, month, day, build) -> "$year$month$day${build.padStart(2, '0')}".toInt() }
+        ?: error("VERSION must hold a version number such as 26.12.28-1, not \"$appVersionName\"")
 
 val localProps =
     Properties().apply {
@@ -55,11 +37,11 @@ fun signingSecret(key: String): String? =
         ?: localProps.getProperty(key.lowercase().replace('_', '.'))
 
 android {
-    namespace = "org.gozaltech.nvdaremotecompanion.android"
+    namespace = "com.remotecompanion.android"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "org.gozaltech.nvdaremotecompanion.android"
+        applicationId = "com.remotecompanion.android"
         minSdk = 30
         targetSdk = 37
         versionCode = appVersionCode
@@ -168,7 +150,7 @@ tasks.register("staticAnalysis") {
 androidComponents {
     onVariants { variant ->
         variant.outputs.forEach { output ->
-            output.outputFileName.set("NVDARemoteCompanion-v$appVersionName.apk")
+            output.outputFileName.set("RemoteCompanion-$appVersionName.apk")
         }
     }
 }

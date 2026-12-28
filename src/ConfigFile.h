@@ -1,4 +1,5 @@
 #pragma once
+#include "VoiceSettings.h"
 #include <string>
 #include <optional>
 #include <vector>
@@ -33,7 +34,9 @@ struct ConfigFileData {
     std::optional<bool> audio;
     std::optional<std::string> speakThrough;
     std::optional<bool> directNvdaSpeech;
+    VoiceSettings voice;
     std::optional<std::string> cycleShortcut;
+    std::optional<std::string> cyclePreviousShortcut;
     std::optional<std::string> exitShortcut;
     std::optional<std::string> reinstallHookShortcut;
     std::optional<std::string> reconnectShortcut;
@@ -49,14 +52,21 @@ struct ConfigFileData {
 };
 
 namespace ConfigFile {
+    // Paths are UTF-8, like all text in the program.
     std::string DefaultPath();
     std::string FindConfigFile(const std::string& explicitPath = "");
-    bool Migrate(const std::string& path);
-    ConfigFileData Load(const std::string& path);
+    bool Exists(const std::string& path);
+
+    // Reads the file and brings an old one up to date. No settings, and a problem for the user to read, when the
+    // file is there but cannot be read: it must not be saved over then, or everything in it is lost.
+    std::optional<ConfigFileData> Load(const std::string& path, std::string& problem);
     ConfigFileData LoadFromString(const std::string& jsonStr);
     bool CreateDefault(const std::string& path);
+    // The old file stays as it is until the new one is written completely.
     bool Save(const std::string& path, const ConfigFileData& data);
-    void StripInvalidProfiles(std::vector<ProfileConfig>& profiles);
+    // Gives a file that cannot be read another name, out of the way of a new one.
+    bool SetAside(const std::string& path);
+    void StripBlankProfiles(std::vector<ProfileConfig>& profiles);
     std::string ProfileToJsonString(const ProfileConfig& p);
 
 #ifdef __ANDROID__

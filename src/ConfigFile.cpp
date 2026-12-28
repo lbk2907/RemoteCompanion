@@ -2,11 +2,13 @@
 #include "Config.h"
 #include "Debug.h"
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <fstream>
 #include <filesystem>
-
+#include <iterator>
 
 #ifdef _WIN32
+#include "WideText.h"
 #include <windows.h>
 #include <shlobj.h>
 #else
@@ -23,29 +25,37 @@ void ConfigFile::SetAndroidDataDir(const std::string& dir) {
 }
 #endif
 
-static std::string GetPlatformConfigDir() {
-#ifdef __ANDROID__
-    return g_androidDataDir;
-#elif defined(_WIN32)
-    char path[MAX_PATH];
-    if (SUCCEEDED(SHGetFolderPathA(nullptr, CSIDL_APPDATA, nullptr, 0, path))) {
-        return (fs::path(path) / "NVDARemoteCompanion").string();
-    }
-    return "";
+static fs::path ToPath(const std::string& text) {
+#ifdef _WIN32
+    return WideText::FromUtf8(text);
 #else
-    const char* xdg = std::getenv("XDG_CONFIG_HOME");
-    if (xdg && xdg[0] != '\0') {
-        return (fs::path(xdg) / "NVDARemoteCompanion").string();
-    }
-    const char* home = std::getenv("HOME");
-    if (home) {
-        return (fs::path(home) / ".config" / "NVDARemoteCompanion").string();
-    }
-    return "";
+    return text;
 #endif
 }
 
-static constexpr const char* CONFIG_FILENAME = "nvdaremote.json";
+static std::string ToText(const fs::path& path) {
+#ifdef _WIN32
+    return WideText::ToUtf8(path.wstring());
+#else
+    return path.string();
+#endif
+}
+
+// The folder that holds the settings folder of every program.
+static fs::path GetPlatformConfigDir() {
+#ifdef _WIN32
+    wchar_t path[MAX_PATH];
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, path))) return path;
+    return {};
+#else
+    const char* xdg = std::getenv("XDG_CONFIG_HOME");
+    if (xdg && xdg[0] != '\0') return xdg;
+    const char* home = std::getenv("HOME");
+    return home ? fs::path(home) / ".config" : fs::path();
+#endif
+}
+
+static constexpr const char* CONFIG_FILENAME = "remotecompanion.json";
 static constexpr int CURRENT_SCHEMA_VERSION = 1;
 
 template<typename T>
@@ -69,34 +79,36 @@ static void ReadJson(const nlohmann::json& j, const char* key, T& out) {
 }
 
 std::string ConfigFile::DefaultPath() {
-    std::string configDir = GetPlatformConfigDir();
-    if (!configDir.empty()) {
-        return (fs::path(configDir) / CONFIG_FILENAME).string();
-    }
-    return CONFIG_FILENAME;
+#ifdef __ANDROID__
+    return ToText(fs::path(g_androidDataDir) / CONFIG_FILENAME);
+#else
+    return ToText(GetPlatformConfigDir() / "RemoteCompanion" / CONFIG_FILENAME);
+#endif
+}
+
+// The program was called NVDARemoteCompanion before. Its settings are copied, and the old file stays as it is.
+// Returns the file to use, or nothing when there is no old one.
+static std::string TakeOver(const fs::path& oldFile, const fs::path& newFile) {
+    std::error_code error;
+    if (!fs::exists(oldFile, error)) return "";
+    if (newFile.has_parent_path()) fs::create_directories(newFile.parent_path(), error);
+    return ToText(fs::copy_file(oldFile, newFile, error) ? newFile : oldFile);
+}
+
+bool ConfigFile::Exists(const std::string& path) {
+    std::error_code error;
+    return fs::exists(ToPath(path), error);
 }
 
 std::string ConfigFile::FindConfigFile(const std::string& explicitPath) {
-    if (!explicitPath.empty()) {
-        if (fs::exists(explicitPath)) {
-            return explicitPath;
-        }
-        return "";
-    }
-
-    if (fs::exists(CONFIG_FILENAME)) {
-        return CONFIG_FILENAME;
-    }
-
-    std::string configDir = GetPlatformConfigDir();
-    if (!configDir.empty()) {
-        fs::path configPath = fs::path(configDir) / CONFIG_FILENAME;
-        if (fs::exists(configPath)) {
-            return configPath.string();
-        }
-    }
-
-    return "";
+    if (!explicitPath.empty()) return Exists(explicitPath) ? explicitPath : "";
+    if (Exists(CONFIG_FILENAME)) return CONFIG_FILENAME;
+    static constexpr const char* OLD_FILENAME = "nvdaremote.json";
+    std::string path = TakeOver(OLD_FILENAME, CONFIG_FILENAME);
+    if (!path.empty()) return path;
+    path = DefaultPath();
+    if (Exists(path)) return path;
+    return TakeOver(GetPlatformConfigDir() / "NVDARemoteCompanion" / OLD_FILENAME, ToPath(path));
 }
 
 static nlohmann::ordered_json SerializeProfile(const ProfileConfig& p) {
@@ -145,28 +157,54 @@ static void Migrate_0_to_1(nlohmann::json& j) {
     }
 }
 
-bool ConfigFile::Migrate(const std::string& path) {
-    std::ifstream in(path);
-    if (!in.is_open()) return false;
+// Text that is not UTF-8 has to be replaced: otherwise it ends the program.
+template<typename Json>
+static std::string ToFileText(const Json& j) {
+    return j.dump(4, ' ', false, Json::error_handler_t::replace) + "\n";
+}
 
-    nlohmann::json j;
-    try { j = nlohmann::json::parse(in); }
-    catch (...) { return false; }
-    in.close();
+static bool WriteFile(const std::string& path, const std::string& text) {
+    std::error_code error;
+    fs::path target = ToPath(path);
+    if (target.has_parent_path()) fs::create_directories(target.parent_path(), error);
 
-    int version = j.value("schema_version", 0);
-    if (version >= CURRENT_SCHEMA_VERSION) return false;
+    const bool replaces = fs::exists(target, error);
+    if (replaces) {
+        // A link to the file stays a link.
+        const fs::path real = fs::canonical(target, error);
+        if (!error) target = real;
+    }
 
-    if (version < 1) { Migrate_0_to_1(j); version = 1; }
+    fs::path fresh = target;
+    fresh += ".new";
+    {
+        std::ofstream file(fresh);
+        file << text;
+        file.close();
+        if (!file) {
+            fs::remove(fresh, error);
+            return false;
+        }
+    }
+    // The keys are in it, so whoever could not read the old file cannot read the new one either.
+    if (replaces) fs::permissions(fresh, fs::status(target, error).permissions(), error);
 
+    fs::rename(fresh, target, error);
+    if (!error) return true;
+    DEBUG_ERROR("CONFIG", "Could not replace the settings file: " + error.message());
+    fs::remove(fresh, error);
+    return false;
+}
+
+static bool Migrate(const std::string& path, nlohmann::json& j) {
+    if (j.contains("schema_version") && j["schema_version"].is_number_integer() &&
+        j["schema_version"].get<int>() >= CURRENT_SCHEMA_VERSION) {
+        return false;
+    }
+    Migrate_0_to_1(j);
     j["schema_version"] = CURRENT_SCHEMA_VERSION;
-
-    std::ofstream out(path);
-    if (!out.is_open()) return false;
-    out << j.dump(4) << std::endl;
-
     DEBUG_INFO_F("CONFIG", "Config migrated to schema v{}", CURRENT_SCHEMA_VERSION);
-    return true;
+    return WriteFile(path, ToFileText(j));
 }
 
 static ConfigFileData ParseConfigJson(const nlohmann::json& j) {
@@ -178,9 +216,19 @@ static ConfigFileData ParseConfigJson(const nlohmann::json& j) {
     ReadJson(j, "speak_through",      data.speakThrough);
     ReadJson(j, "direct_nvda_speech", data.directNvdaSpeech);
 
+    if (j.contains("voice") && j["voice"].is_object()) {
+        const auto& voice = j["voice"];
+        ReadJson(voice, "name",   data.voice.name);
+        ReadJson(voice, "speed",  data.voice.speed);
+        ReadJson(voice, "pitch",  data.voice.pitch);
+        ReadJson(voice, "volume", data.voice.volume);
+        data.voice.KeepInRange();
+    }
+
     if (j.contains("shortcuts") && j["shortcuts"].is_object()) {
         const auto& sc = j["shortcuts"];
         ReadJson(sc, "cycle",          data.cycleShortcut);
+        ReadJson(sc, "cycle_previous", data.cyclePreviousShortcut);
         ReadJson(sc, "exit",           data.exitShortcut);
         ReadJson(sc, "reinstall_hook", data.reinstallHookShortcut);
         ReadJson(sc, "reconnect",      data.reconnectShortcut);
@@ -191,16 +239,13 @@ static ConfigFileData ParseConfigJson(const nlohmann::json& j) {
     if (j.contains("profiles") && j["profiles"].is_array()) {
         for (const auto& pj : j["profiles"]) {
             if (pj.is_object()) {
+                // One without a host or a key is kept too: leaving it out here would delete it at the next save.
                 auto profile = ParseProfile(pj);
-                if (!profile.host.empty() && !profile.key.empty()) {
-                    if (profile.name.empty()) profile.name = profile.host;
-                    data.profiles.push_back(std::move(profile));
-                } else if (!profile.name.empty() || !profile.host.empty() || !profile.key.empty()) {
-                    std::string name = profile.name.empty() ? "(unnamed)" : profile.name;
-                    DEBUG_WARN_F("CONFIG", "Skipping profile '{}': host and key are both required", name);
-                }
+                if (profile.name.empty()) profile.name = profile.host;
+                data.profiles.push_back(std::move(profile));
             }
         }
+        ConfigFile::StripBlankProfiles(data.profiles);
     }
 
     ReadJson(j, "host",     data.host);
@@ -211,23 +256,37 @@ static ConfigFileData ParseConfigJson(const nlohmann::json& j) {
     return data;
 }
 
-ConfigFileData ConfigFile::Load(const std::string& path) {
-    if (path.empty()) return {};
+// The reason as the library gives it, without the name and number it puts in front: "parse error at line 5, ..."
+static std::string Reason(const nlohmann::json::exception& e) {
+    const std::string text = e.what();
+    const auto end = text.find("] ");
+    return end == std::string::npos ? text : text.substr(end + 2);
+}
 
-    std::ifstream file(path);
+std::optional<ConfigFileData> ConfigFile::Load(const std::string& path, std::string& problem) {
+    std::ifstream file(ToPath(path));
     if (!file.is_open()) {
-        DEBUG_WARN("CONFIG", "Could not open config file: " + path);
-        return {};
+        problem = "The file could not be opened.";
+        return std::nullopt;
     }
+    const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    file.close();
+
+    // There is nothing to lose in an empty file.
+    if (text.find_first_not_of(" \t\r\n") == std::string::npos) return ConfigFileData{};
 
     try {
-        ConfigFileData data = ParseConfigJson(nlohmann::json::parse(file));
+        auto j = nlohmann::json::parse(text);
+        if (!j.is_object()) {
+            problem = "The settings have to be between { and }.";
+            return std::nullopt;
+        }
+        Migrate(path, j);
         DEBUG_INFO("CONFIG", "Loaded config from: " + path);
-        return data;
+        return ParseConfigJson(j);
     } catch (const nlohmann::json::exception& e) {
-        std::cerr << "Error: Failed to parse config file '" << path << "': " << e.what() << std::endl;
-        DEBUG_WARN("CONFIG", "Failed to parse config file: " + std::string(e.what()));
-        return {};
+        problem = Reason(e);
+        return std::nullopt;
     }
 }
 
@@ -255,9 +314,16 @@ bool ConfigFile::Save(const std::string& path, const ConfigFileData& data) {
     j["audio"] = data.audio.value_or(true);
     j["speak_through"] = data.speakThrough.value_or("automatic");
     j["direct_nvda_speech"] = data.directNvdaSpeech.value_or(false);
+    j["voice"] = {
+        {"name",   data.voice.name},
+        {"speed",  data.voice.speed},
+        {"pitch",  data.voice.pitch},
+        {"volume", data.voice.volume}
+    };
     // Every shortcut is written, the ones that aren't set too, so that the file shows all there are.
     j["shortcuts"] = {
         {"cycle",          data.cycleShortcut.value_or(Config::DEFAULT_CYCLE_SHORTCUT)},
+        {"cycle_previous", data.cyclePreviousShortcut.value_or(Config::DEFAULT_CYCLE_PREVIOUS_SHORTCUT)},
         {"forward_keys",   data.forwardKeysShortcut.value_or(Config::DEFAULT_FORWARD_KEYS_SHORTCUT)},
         {"clipboard",      data.clipboardShortcut.value_or("")},
         {"reconnect",      data.reconnectShortcut.value_or("")},
@@ -271,26 +337,24 @@ bool ConfigFile::Save(const std::string& path, const ConfigFileData& data) {
     }
     j["profiles"] = std::move(profilesArr);
 
-    fs::path filePath(path);
-    if (filePath.has_parent_path()) {
-        std::error_code ec;
-        fs::create_directories(filePath.parent_path(), ec);
-    }
-
-    std::ofstream file(path);
-    if (!file.is_open()) return false;
-
-    file << j.dump(4) << std::endl;
-    return file.good();
+    return WriteFile(path, ToFileText(j));
 }
 
-void ConfigFile::StripInvalidProfiles(std::vector<ProfileConfig>& profiles) {
-    profiles.erase(
-        std::remove_if(profiles.begin(), profiles.end(),
-            [](const ProfileConfig& p) { return p.host.empty() || p.key.empty(); }),
-        profiles.end());
+bool ConfigFile::SetAside(const std::string& path) {
+    const fs::path source = ToPath(path);
+    fs::path target = source;
+    target += ".unreadable";
+    std::error_code error;
+    fs::rename(source, target, error);
+    return !error;
+}
+
+void ConfigFile::StripBlankProfiles(std::vector<ProfileConfig>& profiles) {
+    std::erase_if(profiles, [](const ProfileConfig& p) {
+        return p.name.empty() && p.host.empty() && p.key.empty();
+    });
 }
 
 std::string ConfigFile::ProfileToJsonString(const ProfileConfig& p) {
-    return SerializeProfile(p).dump();
+    return SerializeProfile(p).dump(-1, ' ', false, nlohmann::ordered_json::error_handler_t::replace);
 }

@@ -1,12 +1,13 @@
 #include <algorithm>
+#include <cstdio>
 #include <iostream>
-#include <locale>
 #include <cstdlib>
 #include <csignal>
 #include <atomic>
 #include <unordered_map>
 #include <vector>
 #include <functional>
+#include <optional>
 #include "CommandHandler.h"
 #include "ConfigFile.h"
 #include "Debug.h"
@@ -16,11 +17,16 @@
 
 #include "KeyboardState.h"
 #include "KeyboardHandler.h"
+#include "ProfileList.h"
+#include "SingleInstance.h"
 #ifdef _WIN32
-    #include "MessageSender.h"
     #include "KeyboardHook.h"
+    #include "MainWindow.h"
     #include "TrayIcon.h"
+    #include "VoiceDialog.h"
+    #include "WideText.h"
     #include <windows.h>
+    #include <shellapi.h>
     #include <io.h>
     #include <fcntl.h>
 #else
@@ -56,8 +62,10 @@ struct CommandLineArgs {
     std::string key;
     std::string shortcut;
     std::string cycleShortcut;
+    std::string cyclePreviousShortcut;
     bool speechEnabled = true;
     bool audioEnabled = true;
+    bool console = false;
     bool backgroundMode = false;
     bool noBackground = false;
     bool hasConnectionParams = false;
@@ -216,6 +224,8 @@ static void parseConnect(CommandLineArgs& args, int startIdx, int argc, char** a
         {"-s",              stringOpt(&CommandLineArgs::shortcut, "-s", nullptr, true)},
         {"--shortcut",      stringOpt(&CommandLineArgs::shortcut, "--shortcut", nullptr, true)},
         {"--cycle-shortcut",stringOpt(&CommandLineArgs::cycleShortcut, "--cycle-shortcut")},
+        {"--cycle-previous-shortcut",
+                            stringOpt(&CommandLineArgs::cyclePreviousShortcut, "--cycle-previous-shortcut")},
         {"-c",              stringOpt(&CommandLineArgs::configPath, "-c")},
         {"--config",        stringOpt(&CommandLineArgs::configPath, "--config")},
         {"-d",              debugOpt(Debug::LEVEL_INFO)},
@@ -226,6 +236,7 @@ static void parseConnect(CommandLineArgs& args, int startIdx, int argc, char** a
         {"--trace",         debugOpt(Debug::LEVEL_TRACE)},
         {"--no-speech",     boolOpt(&CommandLineArgs::speechEnabled, false)},
         {"--no-audio",      boolOpt(&CommandLineArgs::audioEnabled,  false)},
+        {"--console",       boolOpt(&CommandLineArgs::console, true)},
         {"-b",              boolOpt(&CommandLineArgs::backgroundMode, true)},
         {"--background",    boolOpt(&CommandLineArgs::backgroundMode, true)},
         {"--no-background", boolOpt(&CommandLineArgs::noBackground,  true)},
@@ -265,35 +276,48 @@ static void printHelpRun(const char* prog) {
     std::cout << "  -p, --port PORT           Server port (default: " << Config::DEFAULT_PORT << ")\n";
     std::cout << "  -k, --key KEY             Connection key/channel\n";
     std::cout << "  -s, --shortcut KEY        Per-profile toggle shortcut\n";
-    std::cout << "      --cycle-shortcut KEY  Cycle shortcut (default: " << Config::DEFAULT_CYCLE_SHORTCUT << ")\n\n";
+    std::cout << "      --cycle-shortcut KEY  Shortcut for the next computer (default: "
+              << Config::DEFAULT_CYCLE_SHORTCUT << ")\n";
+    std::cout << "      --cycle-previous-shortcut KEY\n";
+    std::cout << "                            Shortcut for the previous computer (default: "
+              << Config::DEFAULT_CYCLE_PREVIOUS_SHORTCUT << ")\n\n";
     std::cout << "Config:\n";
     std::cout << "  -c, --config PATH         Path to config file (default: auto-detect)\n\n";
     std::cout << "Output:\n";
     std::cout << "      --no-speech           Disable speech synthesis\n";
     std::cout << "      --no-audio            Disable audio feedback\n";
 #ifdef _WIN32
-    std::cout << "  -b, --background          Run without console window (system tray only)\n";
-#endif
+    std::cout << "\nWindow:\n";
+    std::cout << "      --console             Use the program in a console, without its window and icon\n";
+    std::cout << "  -b, --background          Start minimized to the system tray\n";
+    std::cout << "      --no-background       Start with the window, whatever the settings say\n\n";
+    std::cout << "Debug (what it shows needs --console):\n";
+#else
     std::cout << "\nDebug:\n";
+#endif
     std::cout << "  -d, --debug               INFO level logging\n";
     std::cout << "  -v, --verbose             VERBOSE level logging\n";
     std::cout << "  -t, --trace               TRACE level logging\n\n";
     std::cout << "Config file locations (in order):\n";
     std::cout << "  1. Current directory\n";
 #ifdef _WIN32
-    std::cout << "  2. %APPDATA%\\NVDARemoteCompanion\\\n";
+    std::cout << "  2. %APPDATA%\\RemoteCompanion\\\n";
 #else
-    std::cout << "  2. ~/.config/NVDARemoteCompanion/\n";
+    std::cout << "  2. ~/.config/RemoteCompanion/\n";
 #endif
-    std::cout << "\nInteractive commands while running:\n";
-    std::cout << "  status, connect, disconnect, add, edit, delete, quit\n";
+#ifdef _WIN32
+    std::cout << "\nCommands to type with --console:\n";
+#else
+    std::cout << "\nCommands to type while it runs:\n";
+#endif
+    std::cout << "  help, status, connect, disconnect, add, edit, delete, quit\n";
 }
 
 static void printHelpCreateConfig(const char* prog) {
     std::cout << "Usage: " << prog << " create-config [-c PATH]\n\n";
-    std::cout << "Creates a default config file with all options documented and exits.\n\n";
+    std::cout << "Creates a config file with every setting in it and exits. It never replaces a file.\n\n";
     std::cout << "Options:\n";
-    std::cout << "  -c, --config PATH  Where to write the file (default: nvdaremote.json)\n";
+    std::cout << "  -c, --config PATH  Where to write the file (default: remotecompanion.json)\n";
 }
 
 static void printHelpAddProfile(const char* prog) {
@@ -325,7 +349,7 @@ void printHelp(const char* prog, const std::string& topic = "") {
 
     std::cout << "Usage: " << prog << " [COMMAND] [OPTIONS]\n\n";
     std::cout << "Commands:\n";
-    std::cout << "  connect         Connect to profiles (default when no command given)\n";
+    std::cout << "  connect         Start and connect (default when no command given)\n";
     std::cout << "  create-config   Create a default config file and exit\n";
     std::cout << "  add-profile     Add a profile to the config and exit\n";
     std::cout << "  help [COMMAND]  Show help for a command\n\n";
@@ -356,25 +380,175 @@ void signalHandler(int signal) {
     }
 }
 
+#ifdef _WIN32
+// Windows 11 slows down programs that have no window in front, and with this one the speech and the keys too.
+static void KeepFullSpeed() {
+    // The program is built with the Windows 7 headers, which do not have this function yet.
+    using SetInformation = BOOL(WINAPI*)(HANDLE process, int kind, void* information, DWORD size);
+    constexpr int POWER_THROTTLING = 4;
+    struct { ULONG version; ULONG controlled; ULONG state; } throttling = {1, 1, 0};  // of the speed: off
+    const auto set = reinterpret_cast<SetInformation>(
+        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessInformation"));
+    if (set) set(GetCurrentProcess(), POWER_THROTTLING, &throttling, sizeof(throttling));
+}
+
+// The arguments in UTF-8. main gets them in the code page of the system, which does not have every letter.
+static std::vector<std::string> ReadArguments() {
+    std::vector<std::string> arguments;
+    int count = 0;
+    if (wchar_t** wide = CommandLineToArgvW(GetCommandLineW(), &count)) {
+        for (int i = 0; i < count; i++) arguments.push_back(WideText::ToUtf8(wide[i]));
+        LocalFree(wide);
+    }
+    return arguments;
+}
+
+static bool HasConsole() {
+    DWORD process;
+    return GetConsoleProcessList(&process, 1) > 0;
+}
+
+// For everything that is typed or shown in a console. The program does not always get one from Windows.
+static void OpenConsole() {
+    const DWORD output = GetFileType(GetStdHandle(STD_OUTPUT_HANDLE));
+    if (!HasConsole() && output != FILE_TYPE_DISK && output != FILE_TYPE_PIPE && AllocConsole()) {
+        FILE* stream;
+        freopen_s(&stream, "CONIN$", "r", stdin);
+        freopen_s(&stream, "CONOUT$", "w", stdout);
+        freopen_s(&stream, "CONOUT$", "w", stderr);
+        std::cout.clear();
+        std::cerr.clear();
+    }
+    SetConsoleCP(CP_UTF8);
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCtrlHandler(consoleHandler, TRUE);
+}
+
+// Starts the program again with the same options, but without the console that it was started in. The console is
+// free again then, and one that Windows made only for this program goes away.
+static bool StartWithoutConsole() {
+    std::wstring program(MAX_PATH, L'\0');
+    DWORD length;
+    while ((length = GetModuleFileNameW(nullptr, program.data(), static_cast<DWORD>(program.size()))) ==
+           program.size()) {
+        program.resize(program.size() * 2);
+    }
+    program.resize(length);
+
+    STARTUPINFOW own = {};
+    GetStartupInfoW(&own);
+    STARTUPINFOW si = {};
+    si.cb = sizeof(si);
+    si.dwFlags = own.dwFlags & STARTF_USESHOWWINDOW;
+    si.wShowWindow = own.wShowWindow;
+    PROCESS_INFORMATION pi = {};
+    std::wstring commandLine = GetCommandLineW();
+    if (!CreateProcessW(program.c_str(), commandLine.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS, nullptr,
+                        nullptr, &si, &pi)) {
+        return false;
+    }
+    AllowSetForegroundWindow(pi.dwProcessId);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+#endif
+
+// Says why the program does not go on. In a message box when there is no console, or one that is the program's own:
+// that closes together with it, before anyone can read it.
+static void ReportProblem(const std::string& text) {
+    std::cerr << text << std::endl;
+#ifdef _WIN32
+    const DWORD output = GetFileType(GetStdHandle(STD_ERROR_HANDLE));
+    DWORD processes[2];
+    if (output == FILE_TYPE_DISK || output == FILE_TYPE_PIPE || GetConsoleProcessList(processes, 2) > 1) return;
+    MessageBoxW(nullptr, WideText::FromUtf8(text).c_str(), WideText::FromUtf8(Config::APP_NAME).c_str(),
+                MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+#endif
+}
+
+static std::optional<ConfigFileData> LoadConfig(const std::string& path) {
+    std::string problem;
+    auto cfg = ConfigFile::Load(path, problem);
+    if (!cfg) {
+        ReportProblem("The settings file cannot be read: " + path + "\n" + problem +
+                      "\nNothing in it was changed. Correct it, then start the program again.");
+    }
+    return cfg;
+}
+
+#ifdef _WIN32
+// The icon in the system tray and the window behind it.
+static void StartWindow(ProfileList& profiles, KeyboardHandler& keyboard, bool minimized) {
+    const auto openVoiceSettings = [&profiles] {
+        VoiceDialog::Open([&profiles](const VoiceSettings& voice) { profiles.SetVoice(voice); });
+    };
+    profiles.SetProblemCallback(MainWindow::ShowProblem);
+
+    // The keys, the speech and the shortcuts work without the icon too.
+    if (!TrayIcon::Create()) DEBUG_ERROR("MAIN", "Failed to create tray icon");
+    TrayIcon::SetShowWindowCallback(MainWindow::Show);
+    TrayIcon::SetProfileProvider([&profiles] {
+        std::vector<TrayProfile> list;
+        for (const auto& p : profiles.GetStatus()) {
+            list.push_back({p.id, p.config.name, p.IsConnected(), p.CanDisconnect()});
+        }
+        return list;
+    });
+    TrayIcon::SetProfileToggleCallback([&profiles](int id) {
+        profiles.ToggleProfile(id, MainWindow::ShowConnectionFailure);
+    });
+    TrayIcon::SetReconnectAllCallback([&profiles] { profiles.ReconnectAll(); });
+    TrayIcon::SetReinstallHookCallback([&keyboard] { keyboard.RequestReinstall(); });
+    TrayIcon::SetSpeechProvider([] {
+        TraySpeech speech;
+        for (const auto& reader : Speech::Readers()) speech.readers.push_back({reader.id, reader.name});
+        speech.chosenId = Speech::GetReader();
+        speech.directNvda = Speech::IsDirectNvda();
+        return speech;
+    });
+    TrayIcon::SetReaderCallback([&profiles](const std::string& id) { profiles.SetSpeechReader(id); });
+    TrayIcon::SetDirectNvdaCallback([&profiles](bool direct) { profiles.SetDirectNvda(direct); });
+    TrayIcon::SetVoiceSettingsCallback(openVoiceSettings);
+
+    const auto exit = [] {
+        g_shutdown = true;
+        PostThreadMessageW(g_mainThreadId, WM_NULL, 0, 0);
+    };
+    MainWindow::Start(profiles, {openVoiceSettings, exit}, !minimized);
+}
+#endif
+
 int main(int argc, char* argv[]) {
     std::signal(SIGINT, signalHandler);
 
 #ifdef _WIN32
     g_mainThreadId = GetCurrentThreadId();
-    SetConsoleCtrlHandler(consoleHandler, TRUE);
+    KeepFullSpeed();
 
-    SetConsoleCP(CP_UTF8);
-    SetConsoleOutputCP(CP_UTF8);
-
-    std::locale::global(std::locale(""));
+    std::vector<std::string> arguments = ReadArguments();
+    std::vector<char*> argumentPointers;
+    for (auto& argument : arguments) argumentPointers.push_back(argument.data());
+    if (!arguments.empty()) {
+        argc = static_cast<int>(arguments.size());
+        argv = argumentPointers.data();
+    }
 #endif
 
     auto args = parseArguments(argc, argv);
 
     if (args.hasErrors()) {
-        std::cerr << args.errorString();
+        ReportProblem(args.errorString());
         return 1;
     }
+
+#ifdef _WIN32
+    const bool usesConsole = args.console || args.command != Command::Connect;
+    if (usesConsole) OpenConsole();
+    else if (HasConsole() && StartWithoutConsole()) return 0;
+#else
+    const bool usesConsole = true;
+#endif
 
     if (args.command == Command::Help) {
         printHelp(argv[0], args.helpTopic);
@@ -382,7 +556,11 @@ int main(int argc, char* argv[]) {
     }
 
     if (args.command == Command::CreateConfig) {
-        std::string path = args.configPath.empty() ? "nvdaremote.json" : args.configPath;
+        std::string path = args.configPath.empty() ? "remotecompanion.json" : args.configPath;
+        if (ConfigFile::Exists(path)) {
+            std::cerr << "Error: This file already exists, and was not changed: " << path << std::endl;
+            return 1;
+        }
         if (ConfigFile::CreateDefault(path)) {
             std::cout << "Config file created: " << path << std::endl;
             return 0;
@@ -397,19 +575,18 @@ int main(int argc, char* argv[]) {
             configPath = args.configPath.empty() ? ConfigFile::DefaultPath() : args.configPath;
             ConfigFile::CreateDefault(configPath);
         }
-        ConfigFile::Migrate(configPath);
-        ConfigFileData cfg = ConfigFile::Load(configPath);
-        return CommandHandler::AddProfileInteractive(configPath, cfg, args.newProfile) ? 0 : 1;
+        auto cfg = LoadConfig(configPath);
+        if (!cfg) return 1;
+        return CommandHandler::AddProfileInteractive(configPath, *cfg, args.newProfile) ? 0 : 1;
     }
 
     ConfigFileData cfg;
     std::string configPath = ConfigFile::FindConfigFile(args.configPath);
     if (!configPath.empty()) {
-        ConfigFile::Migrate(configPath);
-        cfg = ConfigFile::Load(configPath);
-        if (cfg.background.has_value() && *cfg.background && !args.backgroundMode && !args.noBackground) {
-            args.backgroundMode = true;
-        }
+        auto loaded = LoadConfig(configPath);
+        if (!loaded) return 1;
+        cfg = std::move(*loaded);
+        if (cfg.background.value_or(false) && !args.noBackground && !usesConsole) args.backgroundMode = true;
         if (cfg.debugLevel && !args.debugEnabled) {
             static const std::unordered_map<std::string, Debug::Level> debugLevelMap = {
                 {"info",    Debug::LEVEL_INFO},
@@ -424,75 +601,24 @@ int main(int argc, char* argv[]) {
         }
     } else if (!args.configPath.empty()) {
         std::cerr << "Warning: Config file not found: " << args.configPath << std::endl;
+        configPath = args.configPath;  // where a connection is saved, and not in the usual file
     }
 
     if (auto legacy = ProfileFromLegacyConfig(cfg)) {
         cfg.profiles.push_back(std::move(*legacy));
     }
 
-
 #ifdef _WIN32
-    if (args.backgroundMode) {
-        bool hasValidProfile = false;
-        for (const auto& p : cfg.profiles) {
-            if (!p.host.empty() && !p.key.empty()) {
-                hasValidProfile = true;
-                break;
-            }
-        }
-        if (!hasValidProfile) {
-            std::cerr << "Error: Background mode requires at least one profile with host and key" << std::endl;
-            return 1;
-        }
-        std::string cmdLine;
-        char exePath[MAX_PATH];
-        GetModuleFileNameA(nullptr, exePath, MAX_PATH);
-        cmdLine = "\"" + std::string(exePath) + "\"";
-        cmdLine += " --no-background";
-        if (!args.configPath.empty()) {
-            cmdLine += " --config \"" + args.configPath + "\"";
-        }
-        if (args.hasConnectionParams) {
-            cmdLine += " --host \"" + args.host + "\"";
-            cmdLine += " --port " + std::to_string(args.port);
-            cmdLine += " --key \"" + args.key + "\"";
-            if (!args.shortcut.empty()) {
-                cmdLine += " --shortcut \"" + args.shortcut + "\"";
-            }
-        }
-        if (!args.cycleShortcut.empty()) {
-            cmdLine += " --cycle-shortcut \"" + args.cycleShortcut + "\"";
-        }
-        if (!args.speechEnabled) {
-            cmdLine += " --no-speech";
-        }
-        if (args.debugEnabled) {
-            if (args.debugLevel == Debug::LEVEL_TRACE) cmdLine += " --trace";
-            else if (args.debugLevel == Debug::LEVEL_VERBOSE) cmdLine += " --verbose";
-            else cmdLine += " --debug";
-        }
-
-        STARTUPINFOA si = {};
-        si.cb = sizeof(si);
-        PROCESS_INFORMATION pi = {};
-        if (CreateProcessA(nullptr, cmdLine.data(), nullptr, nullptr, FALSE,
-                           DETACHED_PROCESS,
-                           nullptr, nullptr, &si, &pi)) {
-            CloseHandle(pi.hThread);
-            CloseHandle(pi.hProcess);
-            std::cout << "Running in background (PID " << pi.dwProcessId << ")" << std::endl;
-            return 0;
-        } else {
-            std::cerr << "Error: Failed to start background process" << std::endl;
-            return 1;
-        }
-    }
-#else
-    if (args.backgroundMode) {
-        std::cerr << "Warning: Background mode is only supported on Windows, ignoring" << std::endl;
-        args.backgroundMode = false;
-    }
+    if (!usesConsole && TrayIcon::ShowOtherCopy()) return 0;
 #endif
+    const SingleInstance instance;
+    if (!instance.IsOnly()) {
+        ReportProblem(std::string(Config::APP_NAME) + " is already running.");
+        return 1;
+    }
+    if (args.backgroundMode && usesConsole) {
+        std::cerr << "Warning: --background is not for a console, ignoring it" << std::endl;
+    }
 
     Debug::SetEnabled(args.debugEnabled);
     Debug::SetLevel(args.debugLevel);
@@ -508,6 +634,7 @@ int main(int argc, char* argv[]) {
 
     Speech::SetEnabled(args.speechEnabled);
     Speech::SetDirectNvda(cfg.directNvdaSpeech.value_or(false));
+    Speech::SetVoice(cfg.voice);
     if (cfg.speakThrough && !Speech::SetReader(*cfg.speakThrough)) {
         std::cerr << "Warning: Unknown speak_through '" << *cfg.speakThrough << "', using automatic. It can be:";
         for (const auto& reader : Speech::Readers()) std::cerr << " " << reader.id;
@@ -524,17 +651,13 @@ int main(int argc, char* argv[]) {
         DEBUG_INFO("MAIN", "Speech system disabled by command line option");
     }
 
-    CommandHandler cmdHandler(configPath, cfg);
+    ProfileList profiles(configPath, cfg);
 
     KeyboardState::ApplyGlobalShortcuts(cfg);
     if (!args.cycleShortcut.empty())
         KeyboardState::SetCycleShortcut(args.cycleShortcut);
-    if (cfg.exitShortcut && !cfg.exitShortcut->empty())
-        KeyboardState::SetExitShortcut(*cfg.exitShortcut);
-#ifdef _WIN32
-    if (cfg.reinstallHookShortcut && !cfg.reinstallHookShortcut->empty())
-        KeyboardState::SetReinstallHookShortcut(*cfg.reinstallHookShortcut);
-#endif
+    if (!args.cyclePreviousShortcut.empty())
+        KeyboardState::SetCyclePreviousShortcut(args.cyclePreviousShortcut);
 
 #ifdef _WIN32
     auto keyboard = std::make_unique<KeyboardHook>();
@@ -542,77 +665,59 @@ int main(int argc, char* argv[]) {
     auto keyboard = std::make_unique<LinuxKeyboardGrab>();
 #endif
 
-    cmdHandler.SetSessionsChangedCallback([&keyboard]() { keyboard->NotifySessionsChanged(); });
-    cmdHandler.SetReinstallHookCallback([&keyboard]() { keyboard->RequestReinstall(); });
-
-    keyboard->SetReconnectCallback([&cmdHandler]() {
+    profiles.SetSessionsChangedCallback([&keyboard]() { keyboard->NotifySessionsChanged(); });
+    keyboard->SetReconnectCallback([&profiles]() {
         DEBUG_INFO("MAIN", "Reconnect all shortcut triggered");
-        cmdHandler.ReconnectAll();
+        profiles.ReconnectAll();
     });
-
+    keyboard->SetSessionsChangedCallback([&profiles]() {
+        profiles.ApplySessions();
 #ifdef _WIN32
-    const bool isTrayMode = (GetConsoleWindow() == nullptr);
-    if (isTrayMode) {
-        if (!TrayIcon::Create()) {
-            DEBUG_ERROR("MAIN", "Failed to create tray icon");
-            Speech::Cleanup();
-            return 1;
-        }
-        TrayIcon::SetProfileProvider([&cmdHandler]() {
-            std::vector<TrayProfile> profiles;
-            for (const auto& s : cmdHandler.GetProfileStatus())
-                profiles.push_back({s.name, s.connected});
-            return profiles;
-        });
-        TrayIcon::SetProfileToggleCallback([&cmdHandler](int index) { cmdHandler.ToggleProfile(index); });
-        TrayIcon::SetReconnectAllCallback([&cmdHandler]() { cmdHandler.ReconnectAll(); });
-        TrayIcon::SetReinstallHookCallback([&keyboard]() { keyboard->RequestReinstall(); });
-        TrayIcon::SetSpeechProvider([]() {
-            TraySpeech speech;
-            for (const auto& reader : Speech::Readers()) speech.readers.push_back({reader.id, reader.name});
-            speech.chosenId = Speech::GetReader();
-            speech.directNvda = Speech::IsDirectNvda();
-            return speech;
-        });
-        TrayIcon::SetReaderCallback([&cmdHandler](const std::string& id) { cmdHandler.SetSpeechReader(id); });
-        TrayIcon::SetDirectNvdaCallback([&cmdHandler](bool direct) { cmdHandler.SetDirectNvda(direct); });
-    }
-#endif
-
-    keyboard->SetSessionsChangedCallback([&cmdHandler]() {
-        cmdHandler.ApplySessions();
-#ifdef _WIN32
-        const auto status = cmdHandler.GetProfileStatus();
+        MainWindow::Refresh();
+        const auto status = profiles.GetStatus();
         const auto connected = std::count_if(status.begin(), status.end(),
-                                             [](const ProfileStatus& s) { return s.connected; });
+                                             [](const ProfileStatus& p) { return p.IsConnected(); });
         TrayIcon::SetTooltip(std::string(Config::APP_NAME) + " - " + std::to_string(connected) + "/" +
                              std::to_string(status.size()) + " connected");
 #endif
     });
 
+    ProfileConfig given;
+    given.host = args.host;
+    given.port = args.port;
+    given.key = args.key;
+    given.shortcut = args.shortcut;
+    given.speech = args.speechEnabled;
+
     int exitCode = 0;
-    if (args.hasConnectionParams) {
-        ProfileConfig p;
-        p.host = args.host;
-        p.port = args.port;
-        p.key = args.key;
-        p.shortcut = args.shortcut;
-        p.speech = args.speechEnabled;
-        if (!cmdHandler.ConnectFromParams(p)) exitCode = 1;
-    } else if (cfg.profiles.empty()) {
-        if (!cmdHandler.ConnectInteractive()) exitCode = 1;
-    } else {
-        cmdHandler.ConnectAutoProfiles();
+    std::optional<CommandHandler> commands;
+    if (usesConsole) {
+        commands.emplace(profiles);
+        commands->SetReinstallHookCallback([&keyboard]() { keyboard->RequestReinstall(); });
+        // Several threads report at the same time, so every line is written in one piece.
+        profiles.SetReportCallback([](const std::string& line) { std::cout << line + "\n" << std::flush; });
+        profiles.SetProblemCallback([](const std::string& line) { std::cerr << "Warning: " + line + "\n"; });
+
+        bool connected = true;
+        if (args.hasConnectionParams) connected = profiles.ConnectNew(given);
+        else if (cfg.profiles.empty()) connected = commands->ConnectInteractive();
+        else profiles.ConnectAutoProfiles();
+        if (!connected) exitCode = 1;
     }
+#ifdef _WIN32
+    else {
+        StartWindow(profiles, *keyboard, args.backgroundMode);
+        if (args.hasConnectionParams) profiles.StartConnectingNew(given, MainWindow::ShowConnectionFailure);
+        else profiles.ConnectAutoProfiles();
+    }
+#endif
 
     std::thread cmdThread;
     if (exitCode == 0 && !g_shutdown) {
-        std::cout << "Type 'help' for interactive commands." << std::endl;
-
-#ifdef _WIN32
-        if (!isTrayMode)
-#endif
-        cmdThread = std::thread([&cmdHandler]() { cmdHandler.RunCommandLoop(); });
+        if (commands) {
+            std::cout << "Type 'help' for interactive commands." << std::endl;
+            cmdThread = std::thread([&commands]() { commands->RunCommandLoop(); });
+        }
 
         keyboard->NotifySessionsChanged();
         if (keyboard->Install()) {
@@ -625,12 +730,17 @@ int main(int argc, char* argv[]) {
     }
 
     g_shutdown = true;
-    cmdHandler.CancelConnections();
+#ifdef _WIN32
+    // First of all, because their OK buttons save the settings, and after the shutdown there are no profiles in them.
+    VoiceDialog::Close();
+    MainWindow::Close();
+#endif
+    profiles.CancelConnections();
     if (cmdThread.joinable()) cmdThread.join();
-    cmdHandler.Shutdown();
+    profiles.Shutdown();
 
 #ifdef _WIN32
-    if (isTrayMode) TrayIcon::Destroy();
+    TrayIcon::Destroy();
 #endif
 
     DEBUG_VERBOSE("MAIN", "Cleaning up speech system");

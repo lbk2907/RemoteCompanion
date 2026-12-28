@@ -1,0 +1,156 @@
+package com.remotecompanion.android.ui
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
+import androidx.navigation3.runtime.entryProvider
+import androidx.navigation3.runtime.rememberNavBackStack
+import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigation3.ui.NavDisplay
+import com.remotecompanion.android.R
+import com.remotecompanion.android.remote.RemoteState
+import com.remotecompanion.android.service.ConnectionService
+import com.remotecompanion.android.ui.about.AboutScreen
+import com.remotecompanion.android.ui.nav.AboutRoute
+import com.remotecompanion.android.ui.nav.ProfileEditRoute
+import com.remotecompanion.android.ui.nav.ProfilesRoute
+import com.remotecompanion.android.ui.nav.SettingsRoute
+import com.remotecompanion.android.ui.nav.TopLevelDestination
+import com.remotecompanion.android.ui.profileedit.ProfileEditScreen
+import com.remotecompanion.android.ui.profiles.ProfilesScreen
+import com.remotecompanion.android.ui.settings.SettingsScreen
+import com.remotecompanion.android.ui.update.UpdateDialogs
+import com.remotecompanion.android.ui.update.UpdateViewModel
+import org.koin.androidx.compose.koinViewModel
+
+private const val NEW_PROFILE_INDEX = -1
+
+@Composable
+fun MainScreen() {
+    val mainViewModel: MainViewModel = koinViewModel()
+    val updateViewModel: UpdateViewModel = koinViewModel()
+
+    val context = LocalContext.current
+    val remoteState by mainViewModel.state.collectAsStateWithLifecycle()
+    val backStack = rememberNavBackStack(ProfilesRoute)
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    UiMessageHost(mainViewModel.messages, snackbarHostState)
+
+    LaunchedEffect(Unit) { updateViewModel.checkOnLaunch() }
+
+    Scaffold(
+        topBar = {
+            StatusTopBar(
+                state = remoteState,
+                onExit = { context.startService(ConnectionService.exit(context)) },
+            )
+        },
+        bottomBar = {
+            NavigationBar {
+                TopLevelDestination.entries.forEach { destination ->
+                    NavigationBarItem(
+                        selected = backStack.firstOrNull() == destination.route,
+                        onClick = {
+                            backStack.clear()
+                            backStack.add(destination.route)
+                        },
+                        icon = { Icon(destination.icon, contentDescription = null) },
+                        label = { Text(stringResource(destination.label)) },
+                    )
+                }
+            }
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+    ) { innerPadding ->
+        NavDisplay(
+            backStack = backStack,
+            modifier = Modifier.padding(innerPadding),
+            onBack = { popBackStack(backStack) },
+            entryDecorators =
+                listOf(
+                    rememberSaveableStateHolderNavEntryDecorator(),
+                    rememberViewModelStoreNavEntryDecorator(),
+                ),
+            entryProvider =
+                entryProvider {
+                    entry<ProfilesRoute> {
+                        ProfilesScreen(
+                            state = remoteState,
+                            viewModel = mainViewModel,
+                            onAddProfile = { backStack.add(ProfileEditRoute(NEW_PROFILE_INDEX)) },
+                            onEditProfile = { backStack.add(ProfileEditRoute(it)) },
+                        )
+                    }
+                    entry<SettingsRoute> { SettingsScreen(mainViewModel = mainViewModel) }
+                    entry<AboutRoute> { AboutScreen(onCheckUpdates = updateViewModel::check) }
+                    entry<ProfileEditRoute> { route ->
+                        ProfileEditScreen(
+                            profileIndex = route.index,
+                            snackbarHostState = snackbarHostState,
+                            onDone = { popBackStack(backStack) },
+                        )
+                    }
+                },
+        )
+    }
+
+    UpdateDialogs(updateViewModel)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StatusTopBar(state: RemoteState, onExit: () -> Unit) {
+    TopAppBar(
+        title = {
+            Column {
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    text = statusText(state),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+        },
+        actions = { TextButton(onClick = onExit) { Text(stringResource(R.string.exit)) } },
+    )
+}
+
+@Composable
+private fun statusText(state: RemoteState): String {
+    val name = state.activeProfile?.name.orEmpty()
+    return when {
+        state.sendingKeys -> stringResource(R.string.status_sending_to, name)
+        state.activeIndex >= 0 -> stringResource(R.string.status_active_profile, name)
+        else -> stringResource(R.string.status_local)
+    }
+}
+
+private fun popBackStack(backStack: MutableList<*>) {
+    if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+}

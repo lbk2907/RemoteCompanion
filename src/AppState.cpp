@@ -75,7 +75,7 @@ void AppState::ToggleForwarding() {
     }
 }
 
-void AppState::CycleProfile() {
+void AppState::CycleProfile(int step) {
     StateLock lock(g_mutex);
     if (g_connectedProfiles.empty()) return;
 
@@ -89,8 +89,9 @@ void AppState::CycleProfile() {
         }
     }
 
-    int nextIdx = (currentIdx + 1) % Config::isize(g_connectedProfiles);
-    ActivateProfile(g_connectedProfiles[nextIdx]);
+    const int count = Config::isize(g_connectedProfiles);
+    if (currentIdx < 0 && step < 0) currentIdx = 0;  // when none is active, the previous one is the last
+    ActivateProfile(g_connectedProfiles[(currentIdx + step + count) % count]);
     AnnounceProfile(g_activeProfile);
 }
 

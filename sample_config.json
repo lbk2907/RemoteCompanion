@@ -5,8 +5,15 @@
     "audio": true,
     "speak_through": "automatic",
     "direct_nvda_speech": false,
+    "voice": {
+        "name": "",
+        "speed": 0,
+        "pitch": 0,
+        "volume": 100
+    },
     "shortcuts": {
         "cycle": "ctrl+alt+f11",
+        "cycle_previous": "ctrl+alt+shift+f11",
         "forward_keys": "ctrl+alt+f12",
         "clipboard": "ctrl+alt+f7",
         "reconnect": "ctrl+alt+f8",

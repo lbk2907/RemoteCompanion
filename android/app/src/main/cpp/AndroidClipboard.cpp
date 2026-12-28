@@ -4,7 +4,7 @@
 #include <android/log.h>
 #include <string>
 
-#define TAG "NVDARemote/Clipboard"
+#define TAG "RemoteCompanion/Clipboard"
 
 static jclass    g_bridgeClass         = nullptr;
 static jmethodID g_onClipboardReceived = nullptr;
@@ -20,16 +20,18 @@ namespace AndroidClipboard {
     }
 }
 
-std::string Clipboard::GetText() {
-    return {};
+// The app reads the clipboard itself.
+std::optional<std::string> Clipboard::GetText() {
+    return "";
 }
 
-void Clipboard::SetText(const std::string& text) {
-    if (!g_bridgeClass || !g_onClipboardReceived) return;
+bool Clipboard::SetText(const std::string& text) {
+    if (!g_bridgeClass || !g_onClipboardReceived) return false;
     ScopedJniEnv env;
-    if (!env) return;
+    if (!env) return false;
 
     jstring jtext = env->NewStringUTF(text.c_str());
     env->CallStaticVoidMethod(g_bridgeClass, g_onClipboardReceived, jtext);
     env->DeleteLocalRef(jtext);
+    return true;
 }

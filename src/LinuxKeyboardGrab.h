@@ -13,7 +13,6 @@ public:
 protected:
     void WakeMessageLoop() override;
     void OnExit() override;
-    void OnClipboardShortcut() override;
 };
 
 #endif

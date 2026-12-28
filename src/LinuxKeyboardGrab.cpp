@@ -5,8 +5,6 @@
 #include "AppState.h"
 #include "KeyEvent.h"
 #include "MessageSender.h"
-#include "Clipboard.h"
-#include "Speech.h"
 #include "Debug.h"
 
 #include <linux/input.h>
@@ -167,7 +165,7 @@ static bool SetupUinput() {
     usetup.id.bustype = BUS_VIRTUAL;
     usetup.id.vendor  = 0x1234;
     usetup.id.product = 0x5678;
-    strncpy(usetup.name, "NVDARemoteCompanion Virtual KB", UINPUT_MAX_NAME_SIZE - 1);
+    strncpy(usetup.name, "RemoteCompanion Virtual KB", UINPUT_MAX_NAME_SIZE - 1);
 
     if (ioctl(g_uinputFd, UI_DEV_SETUP, &usetup) < 0) {
         DEBUG_ERROR("LKG", "UI_DEV_SETUP failed");
@@ -236,7 +234,7 @@ static bool IsPhysicalKeyboard(int fd) {
 
     char name[256] = {};
     if (ioctl(fd, EVIOCGNAME(sizeof(name)), name) >= 0) {
-        if (strstr(name, "NVDARemoteCompanion") != nullptr) return false;
+        if (strstr(name, "RemoteCompanion") != nullptr) return false;
     }
 
     return true;
@@ -372,6 +370,8 @@ static void HandleKeyEvent(uint32_t evdevCode, int value) {
     } else {
         KeyboardState::UpdateModifierState(vkCode, false);
 
+        if (s_instance && s_instance->ReleaseShortcutKey(vkCode)) return;
+
         if (AppState::IsSendingKeys() || AppState::IsReleasingKeys()) {
             if (KeyboardState::TrackKeyRelease(vkCode)) {
                 if (g_repeatKey.evdevCode == evdevCode) g_repeatKey.active = false;
@@ -389,15 +389,6 @@ static void HandleKeyEvent(uint32_t evdevCode, int value) {
 void LinuxKeyboardGrab::OnExit() {
     g_shutdown = true;
     WakeMessageLoop();
-}
-
-void LinuxKeyboardGrab::OnClipboardShortcut() {
-    std::string text = Clipboard::GetText();
-    if (text.empty()) {
-        Speech::Speak("Clipboard is empty", false);
-        return;
-    }
-    Speech::Speak(MessageSender::SendClipboardText(text) ? "Clipboard sent" : "Not connected", false);
 }
 
 bool LinuxKeyboardGrab::Install() {

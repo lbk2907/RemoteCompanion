@@ -1,28 +1,28 @@
--keep class org.gozaltech.nvdaremotecompanion.android.NativeBridge { *; }
+-keep class com.remotecompanion.android.NativeBridge { *; }
 
 -keep @androidx.annotation.Keep class * { *; }
 -keepclassmembers class * {
     @androidx.annotation.Keep *;
 }
 
--keep class org.gozaltech.nvdaremotecompanion.android.speech.SpeechBridge {
+-keep class com.remotecompanion.android.speech.SpeechBridge {
     public void speak(java.lang.String, boolean);
     public void stop();
 }
--keep class org.gozaltech.nvdaremotecompanion.android.audio.SoundBridge {
+-keep class com.remotecompanion.android.audio.SoundBridge {
     public void playTone(int, int);
     public void playWave(java.lang.String);
 }
 
--keep class org.gozaltech.nvdaremotecompanion.android.service.ConnectionService { *; }
--keep class org.gozaltech.nvdaremotecompanion.android.NvdaRemoteAccessibilityService { *; }
--keep class org.gozaltech.nvdaremotecompanion.android.service.BootReceiver { *; }
--keep class org.gozaltech.nvdaremotecompanion.android.update.InstallResultReceiver { *; }
+-keep class com.remotecompanion.android.service.ConnectionService { *; }
+-keep class com.remotecompanion.android.RemoteCompanionAccessibilityService { *; }
+-keep class com.remotecompanion.android.service.BootReceiver { *; }
+-keep class com.remotecompanion.android.update.InstallResultReceiver { *; }
 
--keepclassmembers class org.gozaltech.nvdaremotecompanion.android.** {
+-keepclassmembers class com.remotecompanion.android.** {
     *** Companion;
 }
--keepclasseswithmembers class org.gozaltech.nvdaremotecompanion.android.** {
+-keepclasseswithmembers class com.remotecompanion.android.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
--keep,includedescriptorclasses class org.gozaltech.nvdaremotecompanion.android.**$$serializer { *; }
+-keep,includedescriptorclasses class com.remotecompanion.android.**$$serializer { *; }

@@ -22,12 +22,12 @@
 #include "KeyboardState.h"
 #include "MessageSender.h"
 
-#define TAG "NVDARemote/Bridge"
+#define TAG "RemoteCompanion/Bridge"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO,  TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
 
 #define NVDA_JNI(ret, name) \
-    JNIEXPORT ret JNICALL Java_org_gozaltech_nvdaremotecompanion_android_NativeBridge_##name
+    JNIEXPORT ret JNICALL Java_com_remotecompanion_android_NativeBridge_##name
 
 JavaVM* g_jvm = nullptr;
 
@@ -38,6 +38,9 @@ static std::mutex g_managersMutex;
 static std::mutex g_managerOperationsMutex;
 static std::mutex g_profileShortcutsMutex;
 static std::atomic<bool> g_started{false};
+
+// What nativeConnect returns. ConnectResult, in RemoteState.kt, has the same order.
+enum ConnectResult : jint { CONNECT_FAILED, CONNECT_DONE, CONNECT_RETRYING };
 
 static jclass    g_bridgeClass         = nullptr;
 static jmethodID g_onConnStateChanged  = nullptr;
@@ -183,13 +186,16 @@ NVDA_JNI(void, nativeInit)(
     g_configPath = ConfigFile::DefaultPath();
     LOGI("Config path: %s", g_configPath.c_str());
 
-    ConfigFile::Migrate(g_configPath);
-    g_config = ConfigFile::Load(g_configPath);
-
-    if (g_config.profiles.empty()) {
-        LOGI("No config found — creating default");
-        ConfigFile::CreateDefault(g_configPath);
-        g_config = ConfigFile::Load(g_configPath);
+    g_config = {};
+    if (ConfigFile::Exists(g_configPath)) {
+        std::string problem;
+        if (auto config = ConfigFile::Load(g_configPath, problem)) {
+            g_config = std::move(*config);
+        } else {
+            // It is kept beside the new one that the next change makes.
+            LOGE("The settings cannot be read: %s", problem.c_str());
+            ConfigFile::SetAside(g_configPath);
+        }
     }
 
     {
@@ -197,7 +203,7 @@ NVDA_JNI(void, nativeInit)(
         g_managers.resize(g_config.profiles.size());
     }
 
-    jclass localCls = env->FindClass("org/gozaltech/nvdaremotecompanion/android/NativeBridge");
+    jclass localCls = env->FindClass("com/remotecompanion/android/NativeBridge");
     if (localCls) {
         g_bridgeClass = reinterpret_cast<jclass>(env->NewGlobalRef(localCls));
         env->DeleteLocalRef(localCls);
@@ -254,19 +260,21 @@ NVDA_JNI(void, nativeShutdown)(
     LOGI("nativeShutdown complete");
 }
 
-NVDA_JNI(jboolean, nativeConnect)(
+// With keepTrying, a failed attempt is repeated in the background until it succeeds or the server refuses the key. A
+// connection that is lost later always comes back that way.
+NVDA_JNI(jint, nativeConnect)(
         JNIEnv*, jobject,
-        jint profileIndex) {
+        jint profileIndex, jboolean keepTrying) {
 
     std::lock_guard<std::mutex> operationLock(g_managerOperationsMutex);
 
     int idx = static_cast<int>(profileIndex);
     if (!IsValidProfileIdx(idx)) {
         LOGE("nativeConnect: invalid profile index %d", idx);
-        return JNI_FALSE;
+        return CONNECT_FAILED;
     }
 
-    if (IsManagerConnected(idx)) return JNI_TRUE;
+    if (IsManagerConnected(idx)) return CONNECT_DONE;
 
     TakeManager(idx);
 
@@ -292,19 +300,21 @@ NVDA_JNI(jboolean, nativeConnect)(
 
     {
         std::lock_guard<std::mutex> lock(g_managersMutex);
-        if (!g_started) return JNI_FALSE;
+        if (!g_started) return CONNECT_FAILED;
         g_managers[idx] = std::move(manager);
     }
 
-    bool ok = current->EstablishConnection(p.host, p.port, p.key);
-    if (ok) {
+    ConnectResult result = CONNECT_FAILED;
+    if (current->EstablishConnection(p.host, p.port, p.key, "", keepTrying)) {
         LOGI("Profile %d connected to %s", idx, p.host.c_str());
+        result = CONNECT_DONE;
     } else {
         LOGE("Profile %d failed to connect to %s", idx, p.host.c_str());
+        if (keepTrying && current->IsRetrying()) result = CONNECT_RETRYING;
+        else TakeManager(idx);
     }
-    PublishConnectionState(idx, ok);
-
-    return ok ? JNI_TRUE : JNI_FALSE;
+    PublishConnectionState(idx, result == CONNECT_DONE);
+    return result;
 }
 
 NVDA_JNI(void, nativeDisconnect)(
@@ -321,6 +331,15 @@ NVDA_JNI(jboolean, nativeIsConnected)(
 
     std::lock_guard<std::mutex> lock(g_managersMutex);
     return IsManagerConnected(static_cast<int>(profileIndex)) ? JNI_TRUE : JNI_FALSE;
+}
+
+NVDA_JNI(jboolean, nativeIsRetrying)(
+        JNIEnv*, jobject,
+        jint profileIndex) {
+
+    std::lock_guard<std::mutex> lock(g_managersMutex);
+    const ConnectionManager* manager = ManagerAt(static_cast<int>(profileIndex));
+    return manager && manager->IsRetrying() ? JNI_TRUE : JNI_FALSE;
 }
 
 NVDA_JNI(jint, nativeGetProfileCount)(
@@ -378,7 +397,6 @@ NVDA_JNI(void, nativeSaveProfile)(
 
     int idx = static_cast<int>(profileIndex);
     UpdateConfig([&] {
-        ConfigFile::StripInvalidProfiles(g_config.profiles);
         if (IsValidProfileIdx(idx))
             g_config.profiles[idx] = std::move(p);
         else
@@ -442,22 +460,6 @@ NVDA_JNI(jint, nativeMergeConfig)(
     return static_cast<jint>(added);
 }
 
-NVDA_JNI(void, nativeLoadConfig)(
-        JNIEnv* env, jobject,
-        jstring configJson) {
-
-    std::string json = JniToString(env, configJson);
-    UpdateConfig([&] {
-        {
-            std::ofstream out(g_configPath);
-            if (out.is_open()) out << json;
-        }
-        g_config = ConfigFile::Load(g_configPath);
-        LOGI("Config reloaded — %d profile(s)", static_cast<int>(g_config.profiles.size()));
-        return false;
-    });
-}
-
 NVDA_JNI(jstring, nativeGetConfigJson)(
         JNIEnv* env, jobject) {
     std::ifstream in(g_configPath);
@@ -500,7 +502,6 @@ NVDA_JNI(jboolean, nativeProcessModifiersAndShortcuts)(
     if (!prs) return JNI_FALSE;
 
     const auto consume = [](auto&& action) -> jboolean {
-        KeyboardState::ResetModifiers();
         action();
         NotifyForwardingChanged();
         return JNI_TRUE;
@@ -512,7 +513,7 @@ NVDA_JNI(jboolean, nativeProcessModifiersAndShortcuts)(
     if (AppState::IsSendingKeys()) return JNI_FALSE;
 
     if (KeyboardState::CheckCycleShortcut(vk))
-        return consume([] { AppState::CycleProfile(); });
+        return consume([] { AppState::CycleProfile(1); });
 
     int toggleIdx;
     {
@@ -523,10 +524,13 @@ NVDA_JNI(jboolean, nativeProcessModifiersAndShortcuts)(
         return consume([toggleIdx] { AppState::SetActiveProfile(toggleIdx); });
 
     if (KeyboardState::CheckClipboardShortcut(vk)) {
-        KeyboardState::ResetModifiers();
         NotifyClipboardShortcut();
         return JNI_TRUE;
     }
+
+    // The last one: a settings file from before it existed can have these keys for something else.
+    if (KeyboardState::CheckCyclePreviousShortcut(vk))
+        return consume([] { AppState::CycleProfile(-1); });
 
     return JNI_FALSE;
 }
@@ -556,25 +560,12 @@ NVDA_JNI(jboolean, nativeIsSendingKeys)(
     return AppState::IsSendingKeys() ? JNI_TRUE : JNI_FALSE;
 }
 
-NVDA_JNI(void, nativeUpdateTtsManager)(
-        JNIEnv* env, jobject,
-        jobject ttsManager) {
-    AndroidSpeech::Cleanup(env);
-    AndroidSpeech::Initialize(env, ttsManager);
-}
-
-NVDA_JNI(void, nativeSendClipboardText)(
+NVDA_JNI(jboolean, nativeSendClipboardText)(
         JNIEnv* env, jobject,
         jstring text,
         jint profileIndex) {
 
-    int idx = static_cast<int>(profileIndex);
-    if (AppState::GetActiveProfile() != idx && idx != -1) return;
-
-    std::string clipText = JniToString(env, text);
-    if (clipText.empty()) return;
-
-    MessageSender::SendClipboardText(clipText);
-    LOGI("Clipboard text sent from Android");
+    const bool sent = MessageSender::SendClipboardText(JniToString(env, text), static_cast<int>(profileIndex));
+    return sent ? JNI_TRUE : JNI_FALSE;
 }
 }

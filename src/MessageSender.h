@@ -13,12 +13,14 @@ private:
     static int s_activeProfile;
     static std::mutex s_mutex;
 
-    static std::shared_ptr<NetworkClient> ActiveClient();
+    static std::shared_ptr<NetworkClient> ClientOf(int profile);
 
 public:
+    static constexpr int ACTIVE_PROFILE = -1;
+
     static void SetNetworkClient(int index, std::shared_ptr<NetworkClient> client);
     static void SetActiveProfile(int index);
     static void SendKeyEvent(const KeyEvent& keyEvent);
-    // False when there is no active profile to send it to.
-    static bool SendClipboardText(const std::string& text);
+    // False when the profile is not connected, or there is no active one.
+    static bool SendClipboardText(const std::string& text, int profile = ACTIVE_PROFILE);
 };

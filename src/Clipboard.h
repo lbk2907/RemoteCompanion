@@ -1,8 +1,11 @@
 #pragma once
+#include <optional>
 #include <string>
 
 class Clipboard {
 public:
-    static std::string GetText();
-    static void SetText(const std::string& text);
+    // Empty when there is no text on the clipboard; no value when another program is using it.
+    static std::optional<std::string> GetText();
+    // False when the clipboard could not be changed.
+    static bool SetText(const std::string& text);
 };

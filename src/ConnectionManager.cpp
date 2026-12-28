@@ -111,8 +111,9 @@ void ConnectionManager::HandleIncomingMessage(std::string_view message) {
             std::string text = msg.value("text", "");
             if (text.empty()) return;
             DEBUG_INFO("CONN", "Received clipboard text from remote");
-            Clipboard::SetText(text);
-            if (self.ShouldPlaySpeech()) Speech::Speak("Clipboard received", false);
+            const bool received = Clipboard::SetText(text);
+            if (!self.ShouldPlaySpeech()) return;
+            Speech::Speak(received ? "Clipboard received" : "The clipboard could not be changed", false);
         }},
         {Config::MSG_TYPE_NVDA_NOT_CONNECTED, [](ConnectionManager& self, const json&) {
             DEBUG_INFO("CONN", "Remote NVDA is not connected");
@@ -182,11 +183,9 @@ bool ConnectionManager::EstablishConnection(std::string_view host, int port, std
     m_params.key = std::move(sanitizedKey);
     m_params.shortcut = std::move(sanitizedShortcut);
 
-#ifndef __ANDROID__
     if (!m_reconnectThread.joinable()) {
         m_reconnectThread = std::thread(&ConnectionManager::ReconnectLoop, this);
     }
-#endif
 
     const bool ok = EstablishConnectionInternal();
     if (!ok && keepTrying) TriggerReconnect();
@@ -293,6 +292,7 @@ void ConnectionManager::ReconnectLoop() {
             if (m_reconnectCallback) m_reconnectCallback();
         } else {
             DEBUG_INFO_F("CONN", "Auto-reconnect: profile {} failed", profile);
+            if (m_keyRefused && m_disconnectCallback) m_disconnectCallback();
             TriggerReconnect();
         }
         lock.lock();

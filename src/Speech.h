@@ -1,4 +1,5 @@
 #pragma once
+#include "VoiceSettings.h"
 #include <string>
 #include <string_view>
 #include <vector>
@@ -31,7 +32,8 @@ public:
 
     static constexpr const char* AUTOMATIC = "automatic";
 
-    // What "speak_through" can be on this system, "automatic" first.
+    // What "speak_through" can be on this system: "automatic", the screen readers, and the voices that speak
+    // whatever screen reader is running.
     static const std::vector<Reader>& Readers();
 
     // These can change at any time. A reader that isn't running is waited for: nothing else speaks for it.
@@ -42,5 +44,20 @@ public:
     // Straight to NVDA, with its symbol level left out of it, instead of through Prism.
     static void SetDirectNvda(bool direct);
     static bool IsDirectNvda();
+
+    // How the voice speaks, when it is a voice that speaks and not a screen reader.
+    static void SetVoice(const VoiceSettings& voice);
+    static VoiceSettings GetVoice();
+
+    struct Voices {
+        std::string system;  // "SAPI 5"; blank when there is none
+        std::vector<std::string> names;
+    };
+
+    // What there is to choose from. This one waits for the answer.
+    static Voices GetVoices();
+
+    // Says a sentence with these settings, whatever speaks otherwise. SetVoice ends it.
+    static void TryVoice(const VoiceSettings& voice);
 #endif
 };

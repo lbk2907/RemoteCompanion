@@ -4,7 +4,6 @@
 #include "EventChecker.h"
 #include "KeyEvent.h"
 #include "MessageSender.h"
-#include "Clipboard.h"
 #include "Speech.h"
 #include "Debug.h"
 
@@ -22,15 +21,6 @@ void KeyboardHook::OnExit() {
 
 void KeyboardHook::OnReinstallHook() {
     RequestReinstall();
-}
-
-void KeyboardHook::OnClipboardShortcut() {
-    std::string text = Clipboard::GetText();
-    if (text.empty()) {
-        Speech::Speak("Clipboard is empty", false);
-        return;
-    }
-    Speech::Speak(MessageSender::SendClipboardText(text) ? "Clipboard sent" : "Not connected", false);
 }
 
 LRESULT KeyboardHook::ProcessKeyEvent(WPARAM wParam, DWORD vkCode, WORD scanCode, bool isExtended) {
@@ -53,6 +43,9 @@ LRESULT KeyboardHook::ProcessKeyEvent(WPARAM wParam, DWORD vkCode, WORD scanCode
 
     if (EventChecker::IsKeyUpEvent(wParam)) {
         KeyboardState::UpdateModifierState(vkCode, false);
+
+        if (s_instance && s_instance->ReleaseShortcutKey(vkCode))
+            return 1;
 
         if (AppState::IsSendingKeys() || AppState::IsReleasingKeys()) {
             if (KeyboardState::TrackKeyRelease(vkCode)) {

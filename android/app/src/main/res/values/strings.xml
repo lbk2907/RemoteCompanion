@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">NVDA Remote Companion</string>
+    <string name="app_name">RemoteCompanion</string>
 
     <string name="notification_channel_name">Connection status</string>
     <string name="notification_channel_desc">Shows active remote connections</string>
@@ -19,6 +19,7 @@
     <string name="no_profiles">No profiles configured. Tap Add Profile to create one.</string>
     <string name="profile_connected">Connected</string>
     <string name="profile_disconnected">Disconnected</string>
+    <string name="profile_reconnecting">Trying to connect</string>
     <string name="profile_active">Active</string>
     <string name="profile_sending_keys">Active — sending keys</string>
 
@@ -48,7 +49,7 @@
     <string name="enable_accessibility_service">Enable Keyboard Capture (Accessibility Service)</string>
     <string name="accessibility_service_already_enabled">Keyboard capture is already enabled</string>
     <string name="accessibility_dialog_title">Enable Keyboard Capture</string>
-    <string name="accessibility_dialog_message">NVDA Remote Companion needs the Accessibility Service enabled to capture physical keyboard events and forward them to the remote PC. On the next screen, find \"NVDA Remote Companion\" and enable it.</string>
+    <string name="accessibility_dialog_message">RemoteCompanion needs the Accessibility Service enabled to capture physical keyboard events and forward them to the remote PC. On the next screen, find \"RemoteCompanion\" and enable it.</string>
     <string name="open_settings">Open Settings</string>
     <string name="keyboard_capture_limited_title">Keyboard capture is limited</string>
     <string name="keyboard_capture_limited_message">The accessibility service is not enabled, so keys are only forwarded while this app is open and in the foreground. Enable it to forward keys from any app.</string>
@@ -65,6 +66,8 @@
     <string name="tts_engine">Text-to-speech Engine</string>
     <string name="select_tts_engine">Select Text-to-speech Engine</string>
     <string name="tts_engine_default">System Default</string>
+    <string name="tts_voice">Voice</string>
+    <string name="select_tts_voice">Select Voice</string>
 
     <string name="appearance_header">Appearance</string>
     <string name="pref_theme">Theme</string>
@@ -82,13 +85,14 @@
     <string name="pref_language">Language</string>
     <string name="language_system">System Default</string>
 
-    <string name="about_description">NVDA Remote Companion lets you control a remote PC running NVDA screen reader from your Android device. It forwards keyboard input and relays speech and sounds over a secure connection.</string>
-    <string name="about_author">Author: Beka Gozalishvili (gozaltech)</string>
+    <string name="about_description">RemoteCompanion lets you control a remote PC running NVDA screen reader from your Android device. It forwards keyboard input and relays speech and sounds over a secure connection.</string>
+    <string name="about_author">A modified copy of NVDARemoteCompanion by Beka Gozalishvili (gozaltech)</string>
     <string name="about_version">Version: %s</string>
+    <string name="version_and_build">%1$s, build %2$s</string>
     <string name="about_github">View on GitHub</string>
-    <string name="about_contact">Contact on Telegram</string>
+    <string name="about_contact">Original Author on Telegram</string>
     <string name="about_report_issue">Report an Issue</string>
-    <string name="about_donate">Support the Project</string>
+    <string name="about_donate">Support the Original Author</string>
 
     <string name="delete_confirm_message">Delete profile \"%s\"? This cannot be undone.</string>
 
@@ -108,6 +112,7 @@
     <string name="error_saving_profile">Could not save profile</string>
     <string name="error_host_key_required">Server address and key are required</string>
     <string name="error_connect_failed_generic">Failed to connect</string>
+    <string name="error_connect_retrying">Failed to connect. Trying again every few seconds.</string>
 
     <string name="update_check">Check for Updates</string>
     <string name="update_checking">Checking for updates…</string>
@@ -130,7 +135,7 @@
     <string name="send_keys">Send Keys to Remote</string>
     <string name="touch_control">Touch Control</string>
     <string name="touch_control_limited_title">Touch control needs the accessibility service</string>
-    <string name="touch_control_limited_message">While a screen reader is on, touches only reach this app through its accessibility service. On the next screen, find \"NVDA Remote Companion\" and enable it.</string>
+    <string name="touch_control_limited_message">While a screen reader is on, touches only reach this app through its accessibility service. On the next screen, find \"RemoteCompanion\" and enable it.</string>
     <string name="touch_started">%s. Double tap with four fingers to leave.</string>
     <string name="touch_mode_text">Text mode</string>
     <string name="touch_mode_object">Object mode</string>

@@ -1,9 +1,10 @@
-# NVDA Remote Companion
+# RemoteCompanion
 
 Control a computer that runs the NVDA screen reader from another computer or from an Android phone. The keys you press
 are sent to the remote computer, and you hear its speech and sounds here. This side does not need NVDA at all.
 
-- The program for Windows and Linux runs in a console window or, on Windows, as an icon in the notification area.
+- The program for Windows has a window with your connections, and an icon in the system tray.
+- The program for Linux is used in a console. The one for Windows can be too.
 - The Android app sends the keys of a connected keyboard, or turns the touch screen into a keyboard.
 - Several computers can be connected at the same time. One of them, the active one, gets the keys.
 
@@ -27,57 +28,148 @@ yourself; the steps are further down.
 
 - `README.md`: this file.
 - `compiler.py`: builds the Windows program and the Android app.
-- `CMakeLists.txt`: how the program for Windows and Linux is put together. The build downloads the libraries it names.
+- `VERSION`: the version number. See "The version".
+- `CMakeLists.txt`: how the program for Windows and Linux is put together.
 - `sample_config.json`: an example of the settings file.
 - `src`: the source of the program. The Android app uses most of it too.
 - `android`: the source of the Android app.
-- `build` and `Output`: made by building, and safe to delete.
+- `vendor`: other people's libraries that the build needs, each in a folder with its licence. The `README.txt` in it
+  says which version it is, where it is from and how to replace it with a newer one.
+- `build` and `Output`: made by building, and safe to delete. Nothing in them has to be downloaded again.
 
 
 ## The Windows program
 
 ### First steps
 
-1. **Unpack** the zip into a folder of its own, for example `D:\NVDARemoteCompanion`. Keep `prism.dll`,
+1. **Unpack** the zip into a folder of its own, for example `D:\RemoteCompanion`. Keep `prism.dll`,
    `nvdaControllerClient.dll` and `prism-licenses` beside the program.
-2. **Create** a connection. Open a command prompt in that folder and type:
+2. **Start** `RemoteCompanion.exe`. Its window opens.
+3. **Choose** Add.
+4. **Fill in** the server, the port and the key. The port is 6837 unless you were given another. The name can be
+   blank.
+5. **Press** OK. The list says "Connected" as soon as the server has accepted the key.
+6. **Press** Control+Alt+F12 to send your keys to the remote computer. The name of the connection is spoken.
+7. **Press** Control+Alt+F12 again to get your keyboard back. It says "Local".
 
-   ```
-   nvda_remote_companion.exe add-profile
-   ```
+The program was called NVDARemoteCompanion before. The connections and settings you had in it are there at the first
+start. They are copied: the old file stays as it is.
 
-   It asks for a name, the server, the port (6837 unless you were given another) and the key.
-3. **Start** `nvda_remote_companion.exe`. It says "Connected" once the remote computer can be reached.
-4. **Press** Control+Alt+F12 to send your keys to the remote computer. The name of the connection is spoken.
-5. **Press** Control+Alt+F12 again to get your keyboard back. It says "Local".
+### The window
+
+The list has your connections: the name, the status and the shortcut of each. The status is "Connected",
+"Connecting", "Trying again" or "Not connected", with the reason when something went wrong.
+
+- Enter, on a connection in the list, connects or disconnects it.
+- Delete, on a connection in the list, deletes it. The program asks first.
+- Connect, Disconnect, Edit and Delete are buttons for the connection that is selected in the list.
+- Add makes a new connection.
+- Settings has everything that is not for one connection alone.
+- Minimize, or the Escape key, leaves only the icon in the system tray. The program goes on working.
+- Exit ends the program.
+
+A connection has these settings:
+
+- Name: what it is called; the server's name when it is blank
+- Server, Port and Key
+- Shortcut to this computer: makes it the active one
+- Connect automatically: connect when the program starts, and right after you add it
+- Speak what the other computer says
+- Mute it while your keys are not sent to it
+- Play its NVDA sounds
+
+The settings of the program are:
+
+- Speak through, Use direct speech for NVDA, and Voice settings: see "Speech" and "The voice" below
+- Play sounds: also the tones and sounds of the remote computers
+- Start minimized to the system tray
+- Shortcuts: a button for each, with the keys it has now
+
+### Setting a shortcut
+
+You press the keys, and do not have to write their names.
+
+1. **Choose** the button of the shortcut: in Settings, or in Add or Edit for the shortcut to one computer. A small
+   window opens.
+2. **Press** the keys together, for example Control+Alt+F5. The small window closes, and the button has the new keys.
+3. **Press** OK.
+
+- Press Delete in the small window for no shortcut, or Escape to leave it as it is.
+- A shortcut has Control, Alt or the Windows key in it, or is one of the keys from F1 on.
+- Keys that are a shortcut already are refused, and the program says what they are for.
+
+### The system tray
+
+Press Escape in the window, or choose Minimize, and only the icon next to the clock is left: there is no window, and
+nothing in the taskbar. Closing the window with Alt+F4 does the same. The program goes on working.
+
+To see the window again:
+
+1. **Press** Windows+B to go to the system tray.
+2. **Go** to the RemoteCompanion icon with the arrow keys. If it is not there, press Enter on "Show hidden icons"
+   first.
+3. **Press** Enter on it. Its menu opens.
+4. **Choose** "Show main window".
+
+Starting the program once more shows the window too.
+
+To start that way, turn on "Start minimized to the system tray" in Settings, or start the program with
+`--background`.
+
+The icon's menu has:
+
+- Show main window
+- Connections: connect or disconnect each one
+- Reconnect all
+- Speak through
+- Use direct speech for NVDA
+- Voice settings
+- Reinstall keyboard hook
+- Exit
+
+When Windows Explorer is started again, the icon comes back by itself.
 
 ### The keyboard
 
-- Control+Alt+F12 turns the sending of keys on and off. While it is on, this is the only shortcut that works here:
-  every other key goes to the remote computer.
-- Control+Alt+F11 chooses the next connected computer as the active one.
-- A connection can have a shortcut of its own, which makes it the active one at once.
-- On Linux these two are Control+Shift+F12 and Control+Shift+F11.
-- More shortcuts can be set in the settings file: send the clipboard, reconnect everything, reinstall the keyboard
-  hook, and exit. They have no key until you give them one.
+Press these on the computer you are sitting at. With one connection, Control+Alt+F12 is the only one you need.
+
+- Control+Alt+F12 starts the sending of your keys to the remote computer. Pressed again, it gives you your keyboard
+  back. While your keys are being sent, this is the only shortcut that works here: every other key goes to the remote
+  computer.
+- Control+Alt+F11 goes to the next connected computer, and makes it the active one. After the last comes the first.
+- Control+Alt+Shift+F11 goes back to the previous one.
+- A connection can have a shortcut of its own, which goes straight to it. For example, when Office has Control+Alt+F5,
+  these keys make Office the active one whenever it is connected. Then press Control+Alt+F12 to send your keys to it.
+- On Linux the first two are Control+Shift+F12 and Control+Shift+F11.
+- More shortcuts can be set in Settings: send the clipboard, reconnect everything, reinstall the keyboard hook, and
+  exit. They have no key until you give them one.
+
+Holding a shortcut down does no more than pressing it once, and its key never reaches the remote computer. You can
+keep Control and Alt down and press F11 several times to go through the computers, and add Shift to go back.
 
 When the connection is lost while your keys are being sent, the program says so and gives you your keyboard back.
+
+The clipboard is sent as text. The program says "Clipboard sent", or why it was not: the clipboard is empty, another
+program is using it, or the active computer is not connected.
 
 If the NVDA key stops reaching the remote computer after NVDA was restarted on this one, reinstall the keyboard hook,
 from the icon's menu, with the `reinstall-hook` command, or with a shortcut.
 
 ### Speech
 
-The program speaks through [Prism](https://github.com/ethindp/prism), a library that knows many screen readers.
+The program speaks through your screen reader. It does so with [Prism](https://github.com/ethindp/prism), a library
+that knows many of them. Without a screen reader it speaks with a voice of this computer.
 
-- **Speak through**, in the icon's menu, chooses the screen reader. Automatic takes the one that is running, and a
-  Windows voice when none is. The others are NVDA, JAWS, ZoomText, ZDSR, PC-Talker, Boy PC Reader, Sense Reader,
-  System Access and Window-Eyes. On Linux it is Orca.
+- **Speak through**, in Settings and in the icon's menu, chooses what speaks. Automatic takes the screen reader that
+  is running, and a voice when none is.
+- The screen readers are NVDA, JAWS, ZoomText, ZDSR, PC-Talker, Boy PC Reader, Sense Reader, System Access and
+  Window-Eyes. On Linux it is Orca.
+- The voices are SAPI 5 and Windows OneCore. On Linux they are Speech Dispatcher and Spiel. Choose one of these to
+  hear the remote computer in a voice of its own while your screen reader is running.
 - When you choose a screen reader yourself, only that one speaks. While it is not running, the program is silent. It
   speaks as soon as the screen reader is started, and does not have to be restarted itself.
-- Narrator cannot be chosen: it only speaks for a program that has a window. With Automatic, a Narrator user hears a
-  Windows voice.
-- **Use direct speech for NVDA**, in the icon's menu, leaves Prism out and speaks to NVDA on this computer directly.
+- Narrator cannot be chosen. With Automatic, a Narrator user hears a SAPI 5 voice.
+- **Use direct speech for NVDA**, also in both places, leaves Prism out and speaks to NVDA on this computer directly.
   It is off at first. While it is on, the program is silent when NVDA is not running.
 
 **Punctuation read twice?** The remote NVDA already puts the punctuation into words before it sends its speech.
@@ -87,26 +179,57 @@ Through Prism, the NVDA on this computer then adds its own. Do one of these:
 - turn on "Use direct speech for NVDA". Your NVDA then adds no punctuation to the remote speech, whatever its level
   is. This needs NVDA 2024.1 or later.
 
-### The icon in the notification area
+### The voice
 
-Start the program without a console window to get the icon, with `--background` or with `"background": true` in the
-settings file. Its menu has:
+You can choose the voice, its speed, its pitch and its volume. They are used when a voice speaks, not when a screen
+reader does.
 
-- Reconnect all
-- Profiles: connect or disconnect each one
-- Speak through
-- Use direct speech for NVDA
-- Reinstall keyboard hook
-- Exit
+In the window:
+
+1. **Open** Settings.
+2. **Choose** "Voice settings". It is in the icon's menu too.
+3. **Set** the voice and the numbers.
+4. **Press** Listen to hear them.
+5. **Press** OK to keep them.
+
+In a console, and on Linux:
+
+1. **Type** `voices` for a numbered list of the voices.
+2. **Type** `voice` and a number from the list, or a part of the name, for example `voice zira`.
+3. **Type** `speed`, `pitch` or `volume` and a number, for example `speed 3`.
+
+- Speed and pitch go from -10 to 10. 0 is the voice's own.
+- Volume goes from 0 to 100.
+- The default voice is the one your system uses. On Windows, SAPI 5's is chosen in Control Panel. The default voice
+  also speaks when the voice you chose is no longer installed.
+- SAPI 5 and OneCore have different voices. After you change from one to the other, choose the voice again.
+
+### Only one at a time
+
+Only one copy of the program runs at a time, because two would speak everything twice. Starting it again shows the
+window of the one that is running. A copy in a console has no window to show, so a second one says "RemoteCompanion is
+already running." and ends.
+
+Close the program before you use `add-profile` from the command line: a running copy does not know of the new profile,
+and leaves it out when it saves its settings.
 
 ### When a connection is lost
 
 The program tries again every 5 seconds until it succeeds, and leaves the other connections alone. It does not try
 again when you disconnected yourself, or when the server refused the key.
 
-### Commands
+### In a console
 
-In the console window, type a command at the `>` prompt. A profile is given by its name or its number.
+Whoever prefers to type can use the program for Windows in a console, as it is on Linux:
+
+```
+RemoteCompanion.exe --console
+```
+
+It has no window and no icon then. The settings are the same ones.
+
+Type a command at the `>` prompt. A connection is called a profile here, and is given by its whole name or its number.
+Names can have spaces, and letters of any language.
 
 - `status`: every profile, and whether it is connected
 - `list` or `ls`: every profile with all its settings
@@ -114,10 +237,15 @@ In the console window, type a command at the `>` prompt. A profile is given by i
 - `disconnect` or `dc`, with a profile: disconnect it
 - `add`: a new profile; it asks for everything
 - `add <name> <host> <key> [port] [shortcut] [auto_connect]`: the same in one line (no shortcut on Linux)
-- `edit <profile> <field> <value>`: change a field, with the names from the settings file below
+- `edit <profile> <field> <value>`: change a field, with the names from the settings file below. For example,
+  `edit Office name My office PC` gives a new name, and `edit Office shortcut none` takes the shortcut away
 - `delete` or `rm`, with a profile: delete it
 - `save`: keep the connection given on the command line as a profile
 - `clip`: send the text on the clipboard to the active computer
+- `speak-through`: what can speak; with a name from that list: speak through it
+- `voices`: the voices to choose from
+- `voice`, with a number, a name or a part of a name: use this voice; with `default`: use the system's
+- `speed`, `pitch` or `volume`, with a number: set it; without one: say what it is
 - `reinstall-hook` or `hook`: reinstall the keyboard hook (Windows)
 - `help` or `?`: this list
 - `quit` or `exit`: exit
@@ -125,39 +253,53 @@ In the console window, type a command at the `>` prompt. A profile is given by i
 ### The command line
 
 ```
-nvda_remote_companion.exe [connect] [options]
-nvda_remote_companion.exe add-profile [options]
-nvda_remote_companion.exe create-config [-c PATH]
-nvda_remote_companion.exe help [command]
+RemoteCompanion.exe [connect] [options]
+RemoteCompanion.exe add-profile [options]
+RemoteCompanion.exe create-config [-c PATH]
+RemoteCompanion.exe help [command]
 ```
 
 - `-c`, `--config PATH`: the settings file to use
-- `-h`, `--host HOST`, `-p`, `--port PORT` and `-k`, `--key KEY`: connect to this computer, and leave out the profiles
-  in the settings file
+- `-h`, `--host HOST`, `-p`, `--port PORT` and `-k`, `--key KEY`: connect to this computer, and to no other. It is not
+  saved until you choose Edit and then OK in the window, or type `save` in the console
 - `-s`, `--shortcut KEY`: the shortcut of that connection
 - `--cycle-shortcut KEY`: the shortcut for the next computer
-- `-b`, `--background`: no console window, only the icon (Windows)
-- `--no-background`: with a console window, whatever the settings file says
+- `--cycle-previous-shortcut KEY`: the shortcut for the previous computer
+- `--console`: use the program in a console, without its window and icon (Windows)
+- `-b`, `--background`: start minimized to the system tray (Windows)
+- `--no-background`: start with the window, whatever the settings say (Windows)
 - `--no-speech` and `--no-audio`: no speech, or no tones and sounds
-- `-d`, `-v` or `-t`: write what happens to the console, in growing detail
+- `-d`, `-v` or `-t`: write what happens to the console, in growing detail; on Windows together with `--console`
 
-`help add-profile` lists the options of `add-profile`.
+`help add-profile` lists the options of `add-profile`. On versions of Windows before Windows 11 24H2, a console window
+can be there for a moment when the program starts.
 
 ### The settings file
 
-The file is `nvdaremote.json`. The program looks for it in the folder it is started in, and then in
-`%APPDATA%\NVDARemoteCompanion` (on Linux, `~/.config/NVDARemoteCompanion`). `create-config` makes one with every
-setting in it, in the folder you are in. Commands and the icon's menu save what they change. `sample_config.json` is a
-filled-in example.
+The window, the icon's menu and the commands save what they change in a file, `remotecompanion.json`. You do not need
+to open it. The program looks for it in the folder it is started in, and then in `%APPDATA%\RemoteCompanion` (on
+Linux, `~/.config/RemoteCompanion`). `create-config` makes one with every setting in it, in the folder you are in, and
+never replaces one that is there. `sample_config.json` is a filled-in example.
+
+When there is none, the program copies the one of NVDARemoteCompanion, `nvdaremote.json`, from the same folder or from
+`%APPDATA%\NVDARemoteCompanion` (on Linux, `~/.config/NVDARemoteCompanion`).
+
+If you change the file yourself and there is a mistake in it, such as a missing comma, the program does not start. It
+says in which line the mistake is, and changes nothing in the file. Correct it, then start the program again.
 
 - `debug_level`: `warning`, `info`, `verbose` or `trace`
-- `background`: `true` to start without a console window (Windows)
+- `background`: `true` to start minimized to the system tray (Windows)
 - `audio`: `false` for no tones and sounds
 - `speak_through`: `automatic`, `nvda`, `jaws`, `zoomtext`, `zdsr`, `pc_talker`, `boy_pc_reader`, `sense_reader`,
-  `system_access` or `window_eyes`; on Linux `automatic` or `orca`
+  `system_access`, `window_eyes`, `sapi5` or `one_core`; on Linux `automatic`, `orca`, `speech_dispatcher` or `spiel`
 - `direct_nvda_speech`: `true` to speak to NVDA directly (Windows)
+- `voice`: used when a voice speaks
+  - `name`: the whole name, as the `voices` command shows it; the system's voice when it is blank
+  - `speed` and `pitch`: from -10 to 10
+  - `volume`: from 0 to 100
 - `shortcuts`: a shortcut that is blank, `""`, is off
   - `cycle`: choose the next connected computer
+  - `cycle_previous`: choose the previous connected computer
   - `forward_keys`: turn the sending of keys on or off
   - `clipboard`: send the text on the clipboard
   - `reconnect`: connect everything again
@@ -183,14 +325,24 @@ digit, `f1` to `f24`, `space`, `enter`, `escape`, `tab`, `backspace`, `insert`, 
 
 1. **Install** the app. Android asks to allow the installation, because the app does not come from Google Play.
 2. **Create** a connection: Add Profile, in the Profiles tab.
-3. **Enable** Keyboard Capture, in the Settings tab. It opens Android's accessibility settings: turn on NVDA Remote
-   Companion there. Without it, a keyboard only works while the app is open, and touch control does not work together
-   with a screen reader. On Android 13 and later, Android may first refuse this for an app that did not come from a
-   store. Open the app's page in Android's settings, choose More options, then "Allow restricted settings", and try
-   again.
+3. **Enable** Keyboard Capture, in the Settings tab. It opens Android's accessibility settings: turn on
+   RemoteCompanion there. Without it, a keyboard only works while the app is open, and touch control does not work
+   together with a screen reader. On Android 13 and later, Android may first refuse this for an app that did not come
+   from a store. Open the app's page in Android's settings, choose More options, then "Allow restricted settings", and
+   try again.
 4. **Connect**: double tap the profile.
 5. **Turn on** Send Keys to Remote. Everything you type on a connected keyboard now goes to the remote computer.
-   Control+Alt+F12 on the keyboard does the same, and turns it off again.
+   Control+Alt+F12 on the keyboard does the same, and turns it off again. Control+Alt+F11 and Control+Alt+Shift+F11
+   go to the next and the previous connected computer.
+
+### If you have the old app
+
+For Android, RemoteCompanion is another app than the old NVDA Remote Companion, so both can be on the phone. Take your
+connections over like this:
+
+1. **Export** them in the old app: Export Configuration, in the Settings tab.
+2. **Import** the file in RemoteCompanion: Import Configuration, in the Settings tab.
+3. **Uninstall** the old app. With Keyboard Capture on in both, both would take the keys.
 
 ### Touch control
 
@@ -214,10 +366,22 @@ them.
 
 Touch control sends keys by itself. It ends when the connection is lost.
 
+### When the app loses a connection
+
+The app tries again every 5 seconds until it succeeds. The profile shows "Trying to connect" in the meantime.
+
+- It does this for a connection that is lost, also when the phone changes from Wi-Fi to mobile data.
+- It does this for a profile that connects automatically and cannot be reached when the app starts.
+- Disconnect stops it.
+- It does not try again when the server refused the key.
+
 ### Speech in the app
 
 The app speaks with a text-to-speech voice of its own, or through the screen reader on the phone: Speech output, in
 the Settings tab. Prism and direct speech for NVDA are for computers only.
+
+For its own voice, the same tab has the text-to-speech engine, the voice, the pitch, the rate and the volume. The list
+has the voices of that engine that are on the phone and work without the internet.
 
 ### Exit
 
@@ -227,8 +391,9 @@ app again.
 
 ### Updates
 
-Check for Updates, in the About tab, looks at the releases of the original project. Those are signed by its author, so
-the app refuses to install them over one that was signed by someone else.
+Check for Updates, in the About tab, looks at the [releases](../../releases) of this project. It can only install a
+release that was signed with the same key as the app on the phone, so not over an app you signed with a key of your
+own.
 
 
 ## Building with compiler.py
@@ -248,11 +413,25 @@ lists them.
 
 What it makes:
 
-- `build\NVDARemoteCompanion`: the Windows program, ready to run
-- `Output\nvda_remote_companion-windows-x64-<version>.zip`: the same, packed
-- `Output\NVDARemoteCompanion-v<version>.apk`: the Android app
+- `build\RemoteCompanion`: the Windows program, ready to run
+- `Output\RemoteCompanion-windows-x64-<version>.zip`: the same, packed
+- `Output\RemoteCompanion-<version>.apk`: the Android app
 
-The version is the newest version tag in Git, such as `v1.8.2`.
+### The version
+
+The version is the number in the file `VERSION`: the year, the month, the day, and the build of that day. `26.12.28-1`
+is the first build of 28 December 2026, and `26.12.28-2` is the second. To make a new version:
+
+1. **Open** `VERSION` in Notepad.
+2. **Write** the date of today and the build, in place of the number that is there.
+3. **Save** the file.
+4. **Build**. The zip, the APK and the Android app now have the new number.
+
+- The year, the month and the day have two digits each. The build starts at 1 again every day.
+- When there is no file `VERSION`, a build makes it, with the date of today and build 1.
+- Android does not put a lower version over a higher one.
+- For a release on GitHub, the tag is the same number, for example `26.12.28-1`. Check for Updates in the Android app
+  compares that tag with its own version.
 
 ### What both need
 
@@ -261,7 +440,7 @@ Download and install these two. Both installers can be left at their defaults, e
 - Python 3.14.7, which runs `compiler.py`. File
   [python-3.14.7-amd64.exe](https://www.python.org/ftp/python/3.14.7/python-3.14.7-amd64.exe), 33 MB. [All
   versions](https://www.python.org/downloads/windows/). It is right when `py --version` answers with the version.
-- Git 2.54.0, which gets this project and the encryption library. File
+- Git 2.54.0, which gets this project. The build itself does not use it. File
   [Git-2.54.0-64-bit.exe](https://github.com/git-for-windows/git/releases/download/v2.54.0.windows.1/Git-2.54.0-64-bit.exe),
   65 MB. [All versions](https://github.com/git-for-windows/git/releases). It is right when `git --version` answers
   with the version.
@@ -284,18 +463,19 @@ You need about 7 GB of free space.
 2. **Install** it with "Desktop development with C++" selected. Keep "C++ CMake tools for Windows" selected in the
    list of what it includes: that is CMake 4.3.1 and Ninja 1.13.2, which need not be downloaded on their own. Any
    CMake from 3.25 will do.
-3. **Build** with choice 2 of `compiler.py`. The first build downloads the libraries by itself.
-4. **Start** `build\NVDARemoteCompanion\nvda_remote_companion.exe`.
+3. **Build** with choice 2 of `compiler.py`. It downloads nothing.
+4. **Start** `build\RemoteCompanion\RemoteCompanion.exe`.
 
-These libraries need not be downloaded by you; the build gets them and checks which version it has:
+These libraries need not be downloaded: the files that the build uses are in the project's `vendor` folder. The
+Android app is built with Mbed TLS and JSON for Modern C++ too.
 
-- [Prism 0.18.4](https://github.com/ethindp/prism/releases/tag/v0.18.4), 84 MB: speech through the screen readers.
+- [Prism 0.18.4](https://github.com/ethindp/prism/releases/tag/v0.18.4): speech through the screen readers.
   [All versions](https://github.com/ethindp/prism/releases)
-- [Mbed TLS 3.6.4](https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-3.6.4), 5 MB: the encrypted connection.
+- [Mbed TLS 3.6.4](https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-3.6.4): the encrypted connection.
   [All versions](https://github.com/Mbed-TLS/mbedtls/releases)
-- [JSON for Modern C++ 3.12.0](https://github.com/nlohmann/json/releases/tag/v3.12.0), 0.1 MB: the settings and
+- [JSON for Modern C++ 3.12.0](https://github.com/nlohmann/json/releases/tag/v3.12.0): the settings and
   messages. [All versions](https://github.com/nlohmann/json/releases)
-- [NVDA 2025.2 controller client](https://download.nvaccess.org/releases/2025.2/), 3 MB: direct speech for NVDA. [All
+- [NVDA 2025.2 controller client](https://download.nvaccess.org/releases/2025.2/): direct speech for NVDA. [All
   versions](https://download.nvaccess.org/releases/)
 
 ### Building the Android app
@@ -372,9 +552,9 @@ and never put them in this project. A key you already have can be used too: put 
 
 1. **Check** that nothing is missing, with choice 7 of `compiler.py`.
 2. **Build** with choice 3. It asks where your key is, and offers the one in `C:\Android\Keys`. With several keys
-   there, set `ANDROID_KEYSTORE` to the path of the one to offer. The first build downloads the app's libraries, and
-   takes several minutes.
-3. **Find** the app in the project's `Output` folder: `NVDARemoteCompanion-v<version>.apk`.
+   there, set `ANDROID_KEYSTORE` to the path of the one to offer. The first build downloads the app's Java and
+   Kotlin libraries into Gradle's own folder, outside the project, and takes several minutes.
+3. **Find** the app in the project's `Output` folder: `RemoteCompanion-<version>.apk`.
 
 #### Another folder or another Gradle
 
@@ -403,18 +583,17 @@ the app's Settings tab, and import them afterwards.
 
 ### Errors that are known to happen
 
-- "cannot be replaced: close the program that has it open": the Windows program is still running. Exit it, then build
-  again.
+- "cannot be replaced: close the program that has it open": the Windows program is still running, maybe
+  only as an icon in the system tray. Exit it, then build again.
 - "the password in ANDROID_KEYS_PASSWORD does not open ...": the password belongs to another key.
 - "none is connected with USB debugging on", with the phone plugged in: check that the phone is unlocked, and that it
   asked to allow debugging.
-- The Windows build stops while it downloads: run it again; it goes on with what is missing.
 
 
 ## Building on Linux
 
-For Ubuntu 22.04 or later, on a 64-bit Intel or AMD computer. The libraries are downloaded by the build. These steps
-have not been tried on a computer with Linux since Prism was added.
+For Ubuntu 22.04 or later, on a 64-bit Intel or AMD computer. The build downloads Prism for Linux, 108 MB; the other
+libraries are in the project. These steps have not been tried on a computer with Linux since Prism was added.
 
 1. **Install** the tools. CMake has to be 3.25 or later; on Ubuntu 22.04, get a newer one from
    [cmake.org](https://cmake.org/download/).
@@ -445,10 +624,10 @@ have not been tried on a computer with Linux since Prism was added.
 5. **Start** it. Keep `libprism.so` and `prism-licenses` beside it:
 
    ```
-   ./build-linux/bin/nvda_remote_companion
+   ./build-linux/bin/remotecompanion
    ```
 
-The icon and running without a console window are for Windows only.
+The window, the icon and `--background` are for Windows only.
 
 
 ## Credits

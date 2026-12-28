@@ -19,6 +19,7 @@ bool KeyboardState::g_shiftPressed = false;
 
 std::vector<ShortcutConfig> KeyboardState::g_shortcuts;
 ShortcutConfig KeyboardState::g_cycleShortcut;
+ShortcutConfig KeyboardState::g_cyclePreviousShortcut;
 ShortcutConfig KeyboardState::g_exitShortcut;
 ShortcutConfig KeyboardState::g_reinstallHookShortcut;
 ShortcutConfig KeyboardState::g_reconnectShortcut;
@@ -57,7 +58,7 @@ static bool MatchesShortcut(const ShortcutConfig& sc, NativeKeyType vkCode,
     return (ctrl == sc.ctrl) && (win == sc.win) && (alt == sc.alt) && (shift == sc.shift);
 }
 
-static std::string ShortcutToString(const ShortcutConfig& sc) {
+std::string KeyboardState::ShortcutToString(const ShortcutConfig& sc) {
     std::string result;
     if (sc.ctrl)  result += "Ctrl+";
     if (sc.win)   result += "Win+";
@@ -137,6 +138,14 @@ void KeyboardState::SetCycleShortcut(const std::string& shortcut) {
 
 bool KeyboardState::CheckCycleShortcut(NativeKeyType vkCode) {
     return CheckGlobalShortcut(g_cycleShortcut, vkCode);
+}
+
+void KeyboardState::SetCyclePreviousShortcut(const std::string& shortcut) {
+    ApplyGlobalShortcut(g_cyclePreviousShortcut, shortcut, "Cycle previous");
+}
+
+bool KeyboardState::CheckCyclePreviousShortcut(NativeKeyType vkCode) {
+    return CheckGlobalShortcut(g_cyclePreviousShortcut, vkCode);
 }
 
 void KeyboardState::SetExitShortcut(const std::string& shortcut) {
@@ -269,14 +278,12 @@ std::vector<PressedKey> KeyboardState::TakePressedKeys() {
 }
 
 void KeyboardState::ApplyGlobalShortcuts(const ConfigFileData& cfg) {
-    std::string cycleSc = cfg.cycleShortcut.value_or(Config::DEFAULT_CYCLE_SHORTCUT);
-    SetCycleShortcut(cycleSc);
-
-    if (cfg.reconnectShortcut && !cfg.reconnectShortcut->empty())
-        SetReconnectShortcut(*cfg.reconnectShortcut);
-    if (cfg.clipboardShortcut && !cfg.clipboardShortcut->empty())
-        SetClipboardShortcut(*cfg.clipboardShortcut);
-
-    std::string fwSc = cfg.forwardKeysShortcut.value_or(Config::DEFAULT_FORWARD_KEYS_SHORTCUT);
-    if (!fwSc.empty()) SetForwardKeysShortcut(fwSc);
+    // A blank one is off, also when it was not before.
+    SetCycleShortcut(cfg.cycleShortcut.value_or(Config::DEFAULT_CYCLE_SHORTCUT));
+    SetCyclePreviousShortcut(cfg.cyclePreviousShortcut.value_or(Config::DEFAULT_CYCLE_PREVIOUS_SHORTCUT));
+    SetForwardKeysShortcut(cfg.forwardKeysShortcut.value_or(Config::DEFAULT_FORWARD_KEYS_SHORTCUT));
+    SetReconnectShortcut(cfg.reconnectShortcut.value_or(""));
+    SetClipboardShortcut(cfg.clipboardShortcut.value_or(""));
+    SetReinstallHookShortcut(cfg.reinstallHookShortcut.value_or(""));
+    SetExitShortcut(cfg.exitShortcut.value_or(""));
 }

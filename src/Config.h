@@ -13,6 +13,7 @@ namespace Config {
     constexpr const char* DEFAULT_CYCLE_SHORTCUT       = "ctrl+shift+f11";
     constexpr const char* DEFAULT_FORWARD_KEYS_SHORTCUT = "ctrl+shift+f12";
 #endif
+    constexpr const char* DEFAULT_CYCLE_PREVIOUS_SHORTCUT = "ctrl+alt+shift+f11";
 
     constexpr int DEFAULT_PORT = 6837;
     constexpr int MIN_PORT = 1;
@@ -42,7 +43,7 @@ namespace Config {
     constexpr size_t MAX_KEY_LENGTH = 256;
     constexpr size_t MAX_MESSAGE_SIZE = 8192;
     
-    constexpr const char* APP_NAME = "NVDA Remote Client";
+    constexpr const char* APP_NAME = "RemoteCompanion";
     constexpr const char* APP_DESCRIPTION = "Cross-platform client for NVDA Remote connections";
     
     constexpr const char* MSG_TYPE_PROTOCOL_VERSION = "protocol_version";

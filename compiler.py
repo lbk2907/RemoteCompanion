@@ -1,4 +1,4 @@
-"""Build NVDA Remote Companion: the Windows program with CMake, and the Android app with Gradle.
+"""Build RemoteCompanion: the Windows program with CMake, and the Android app with Gradle.
 
 Double-click this file, or run py compiler.py with nothing after it, and it offers a numbered menu, then
 waits for Enter at the end so you can hear how it went.  Every choice is also a flag:
@@ -12,15 +12,15 @@ waits for Enter at the end so you can hear how it went.  Every choice is also a 
     py compiler.py --dry-run    say what is here, what is missing and what a build would do; build nothing
     py compiler.py --key PATH   sign with the key at PATH (typed only: the menu asks)
 
-What a build makes, <version> being the newest version tag in Git:
+What a build makes, <version> being the number in the file VERSION:
 
-    build\\NVDARemoteCompanion                               the Windows program, ready to run or to copy
-    Output\\nvda_remote_companion-windows-x64-<version>.zip  the same, packed
-    Output\\NVDARemoteCompanion-v<version>.apk               the Android app
-    Output\\NVDARemoteCompanion-v<version>-TEST.apk          a test build of it
+    build\\RemoteCompanion                               the Windows program, ready to run or to copy
+    Output\\RemoteCompanion-windows-x64-<version>.zip  the same, packed
+    Output\\RemoteCompanion-<version>.apk                the Android app
+    Output\\RemoteCompanion-<version>-TEST.apk           a test build of it
 
-build and Output are safe to delete.  build\\windows is kept between builds, because it holds the libraries
-that the first build downloads.
+build and Output are safe to delete.  The libraries the build needs are in vendor, not there; build\\windows is
+kept between builds only because making those libraries again takes a while.
 
 The app is signed with the key --key names, or else the one ANDROID_KEYSTORE names, or else the only .p12 or
 .jks file in C:\\Android\\Keys.  ANDROID_KEYS_PASSWORD holds its password; neither is written in this project.
@@ -42,18 +42,19 @@ import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WINDOWS = os.name == 'nt'
-PROGRAM = 'NVDARemoteCompanion'
-EXE = 'nvda_remote_companion.exe'
+PROGRAM = 'RemoteCompanion'
+EXE = 'RemoteCompanion.exe'
 
 BUILD = os.path.join(HERE, 'build')
 OUTPUT = os.path.join(HERE, 'Output')
+VERSION = os.path.join(HERE, 'VERSION')
 CMAKE_WORK = os.path.join(BUILD, 'windows')
 PROGRAM_FOLDER = os.path.join(BUILD, PROGRAM)
 #: what goes beside the program from the project's own folder
 SIDE_FILES = ('README.md', 'sample_config.json')
 
 ANDROID = os.path.join(HERE, 'android')
-PACKAGE = 'org.gozaltech.nvdaremotecompanion.android'
+PACKAGE = 'com.remotecompanion.android'
 #: where the README has the Android tools unpacked, used when ANDROID_HOME is not set
 ANDROID_TOOLS = r'C:\Android' if WINDOWS else os.path.expanduser('~/Android')
 KEYS = os.path.join(ANDROID_TOOLS, 'Keys')
@@ -90,9 +91,35 @@ def output_of(cmd: list, env: dict | None = None) -> str:
 
 
 def version() -> str:
-    """The newest version tag, without its v: the number the app gives itself too (android/app/build.gradle.kts)."""
-    said = output_of(['git', 'describe', '--tags', '--abbrev=0'])
-    return said.partition('\n')[0].strip().removeprefix('v') or '1.0.0'
+    """The number in VERSION, which the app reads too (android/app/build.gradle.kts), or '' when it is not right.  It
+    is a date and the build of that day: 26.12.28-1.  Without the file it is today's first build."""
+    try:
+        with open(VERSION, encoding='utf-8') as fh:
+            said = fh.read().strip()
+    except FileNotFoundError:
+        return time.strftime('%y.%m.%d') + '-1'
+    except (OSError, UnicodeDecodeError):
+        return ''
+    date_and_build = r'[0-9]{2}\.(0[1-9]|1[0-2])\.(0[1-9]|[12][0-9]|3[01])-[1-9][0-9]?'
+    return said if re.fullmatch(date_and_build, said) else ''
+
+
+def make_version() -> None:
+    """Write VERSION when it is not there, for the app to read and for the next build to go on with."""
+    if not os.path.exists(VERSION):
+        started = version()
+        with open(VERSION, 'w', encoding='utf-8', newline='\n') as fh:
+            fh.write(started + '\n')
+        say('There was no file VERSION, so it is made with %s.' % started)
+
+
+def version_problem() -> list:
+    return [] if version() else ['the file VERSION has no right version number: write one in it, such as 26.12.28-1']
+
+
+def version_said() -> str:
+    said = 'the version is %s' % version() if version() else version_problem()[0]
+    return said[0].upper() + said[1:] + '.'
 
 
 def user_setting(name: str) -> str:
@@ -150,18 +177,17 @@ def windows_plan() -> tuple[list, dict]:
         return ['the C++ compiler is not there: install Visual Studio Build Tools with "Desktop development with C++"'], {}
     env = compiler_env(vcvars)
     path = next((value for name, value in env.items() if name.upper() == 'PATH'), '')
-    found = folder_problem()
+    found = folder_problem() + version_problem()
     for tool, remedy in (('cl', 'add "Desktop development with C++" in the Visual Studio Installer'),
                          ('cmake', 'add "C++ CMake tools for Windows" in the Visual Studio Installer'),
-                         ('ninja', 'it comes with "C++ CMake tools for Windows" in the Visual Studio Installer'),
-                         ('git', 'install Git; the build gets the encryption library with it')):
+                         ('ninja', 'it comes with "C++ CMake tools for Windows" in the Visual Studio Installer')):
         if not shutil.which(tool, path=path):
             found.append('%s is not there: %s' % (tool, remedy))
     return found, env
 
 
 def remove_folder(path: str) -> None:
-    """Delete a folder a build made.  Git makes some of its files read-only, and Windows deletes none of those."""
+    """Delete a folder a build made, the read-only files in it too, which Windows does not delete by itself."""
     def make_writable(function, name, _error):
         os.chmod(name, stat.S_IWRITE)
         function(name)
@@ -191,8 +217,8 @@ def build_windows() -> tuple[int, str]:
             say('  ' + problem)
         return 2, 'the Windows program was not made: %s.' % '; '.join(p.split(': ')[0] for p in found)
     forget_moved_work()
-    if not os.path.isdir(os.path.join(CMAKE_WORK, '_deps')):
-        say('  the first build downloads its libraries, about 100 MB.')
+    if not os.path.isfile(os.path.join(CMAKE_WORK, 'CMakeCache.txt')):
+        say('  the first build makes the libraries too, and takes a few minutes.')
     started = time.perf_counter()
     path = next(value for name, value in env.items() if name.upper() == 'PATH')
     cmake = shutil.which('cmake', path=path)
@@ -216,7 +242,8 @@ def program_files() -> list:
     """[(where it is now, its name in the program's folder), ...] of what the program is shipped with."""
     made = os.path.join(CMAKE_WORK, 'bin')
     return [(os.path.join(folder, name), os.path.relpath(os.path.join(folder, name), made))
-            for folder, _folders, files in os.walk(made) for name in sorted(files)] + [
+            for folder, _folders, files in os.walk(made) for name in sorted(files)
+            if name == EXE or not name.endswith('.exe')] + [  # one from before the program was renamed can be left
         (os.path.join(HERE, name), name) for name in SIDE_FILES]
 
 
@@ -231,7 +258,7 @@ def put_together() -> None:
 def pack() -> str:
     """The zip of a release, holding what the build made and nothing that came into the folder later."""
     os.makedirs(OUTPUT, exist_ok=True)
-    archive = os.path.join(OUTPUT, 'nvda_remote_companion-windows-x64-%s.zip' % version())
+    archive = os.path.join(OUTPUT, 'RemoteCompanion-windows-x64-%s.zip' % version())
     with zipfile.ZipFile(archive + '.new', 'w', zipfile.ZIP_DEFLATED) as zf:
         for source, name in program_files():
             zf.write(source, name.replace(os.sep, '/'))
@@ -242,7 +269,7 @@ def pack() -> str:
 # --- the Android app ---------------------------------------------------------------------------------
 
 def apk_path(signed: bool) -> str:
-    return os.path.join(OUTPUT, 'NVDARemoteCompanion-v%s%s.apk' % (version(), '' if signed else '-TEST'))
+    return os.path.join(OUTPUT, 'RemoteCompanion-%s%s.apk' % (version(), '' if signed else '-TEST'))
 
 
 def find_java() -> str:
@@ -348,7 +375,6 @@ def android_plan(test: bool, given: str) -> tuple[list, dict, str, str]:
                      % (GRADLE, os.path.join(sdk or ANDROID_TOOLS, 'Gradle')))
     for name in ('KEYSTORE_FILE', 'KEYSTORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD'):
         env.pop(name, None)                             # what android/app/build.gradle.kts signs with
-    env['APP_VERSION_NAME'] = version()
     if test:
         return found, env, gradle, ''
     key, no_key = release_key(given)
@@ -448,6 +474,8 @@ def choose_phone(phones: list) -> tuple | None:
 
 def install() -> tuple[int, str]:
     """Put the signed app of this version on a phone."""
+    if not version():
+        return 2, 'nothing was put on a phone: %s.' % version_problem()[0]
     apk = apk_path(True)
     if not os.path.isfile(apk):
         return 2, 'nothing was put on a phone: %s is not there, so build it first.' % shown(apk)
@@ -503,7 +531,7 @@ def ask_key() -> str:
 
 def dry_run(given: str) -> int:
     """Says what a build would do and what is missing for it.  Builds, downloads and changes nothing."""
-    say('The version is %s.' % version())
+    say(version_said())
     windows_found, _env = windows_plan()
     android_found, _env, _gradle, key = android_plan(False, given)
     for title, found, would in (
@@ -522,7 +550,7 @@ def dry_run(given: str) -> int:
 
 
 def main(argv: list | None = None) -> int:
-    parser = argparse.ArgumentParser(prog='compiler.py', description='build NVDA Remote Companion')
+    parser = argparse.ArgumentParser(prog='compiler.py', description='build RemoteCompanion')
     what = parser.add_mutually_exclusive_group(required=True)
     what.add_argument('--all', action='store_true', help='the Windows program and the Android app')
     what.add_argument('--windows', action='store_true', help='the Windows program alone')
@@ -535,6 +563,8 @@ def main(argv: list | None = None) -> int:
     args = parser.parse_args(argv)
     if args.dry_run:
         return dry_run(args.key)
+    if not args.install:
+        make_version()
     done = []
     if args.all or args.windows:
         done.append(build_windows())
@@ -563,7 +593,7 @@ MENU = (
 
 def menu() -> list | None:
     """Ask what to build.  Returns the flags for it, or None to quit."""
-    say('NVDA Remote Companion compiler.  The version is %s.' % version())
+    say('RemoteCompanion compiler.  ' + version_said())
     say()
     for number, (text, _flag) in enumerate(MENU, 1):
         say('  %d. %s' % (number, text))

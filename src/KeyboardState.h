@@ -124,6 +124,7 @@ private:
 
     static std::vector<ShortcutConfig> g_shortcuts;
     static ShortcutConfig g_cycleShortcut;
+    static ShortcutConfig g_cyclePreviousShortcut;
     static ShortcutConfig g_exitShortcut;
     static ShortcutConfig g_reinstallHookShortcut;
     static ShortcutConfig g_reconnectShortcut;
@@ -144,6 +145,8 @@ public:
     static int CheckToggleShortcut(NativeKeyType vkCode);
     static bool CheckCycleShortcut(NativeKeyType vkCode);
     static void SetCycleShortcut(const std::string& shortcut);
+    static bool CheckCyclePreviousShortcut(NativeKeyType vkCode);
+    static void SetCyclePreviousShortcut(const std::string& shortcut);
     static void SetExitShortcut(const std::string& shortcut);
     static void SetReinstallHookShortcut(const std::string& shortcut);
     static bool CheckExitShortcut(NativeKeyType vkCode);
@@ -169,5 +172,6 @@ public:
 
     static void ClearShortcuts();
     static ShortcutConfig ParseShortcutString(const std::string& shortcut);
+    static std::string ShortcutToString(const ShortcutConfig& sc);
     static void ApplyGlobalShortcuts(const ConfigFileData& cfg);
 };

@@ -13,7 +13,6 @@ protected:
     void WakeMessageLoop() override;
     void OnExit() override;
     void OnReinstallHook() override;
-    void OnClipboardShortcut() override;
 
 private:
     static HHOOK s_hook;

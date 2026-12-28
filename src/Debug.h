@@ -5,7 +5,7 @@
 
 #ifdef __ANDROID__
 #include <android/log.h>
-#define ANDROID_LOG_TAG "NVDARemote"
+#define ANDROID_LOG_TAG "RemoteCompanion"
 #endif
 
 class Debug {

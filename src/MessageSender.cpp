@@ -21,14 +21,15 @@ void MessageSender::SetActiveProfile(int index) {
     s_activeProfile = index;
 }
 
-std::shared_ptr<NetworkClient> MessageSender::ActiveClient() {
+std::shared_ptr<NetworkClient> MessageSender::ClientOf(int profile) {
     std::lock_guard<std::mutex> lock(s_mutex);
-    if (s_activeProfile < 0 || s_activeProfile >= static_cast<int>(s_clients.size())) return nullptr;
-    return s_clients[s_activeProfile].lock();
+    const int index = profile == ACTIVE_PROFILE ? s_activeProfile : profile;
+    if (index < 0 || index >= static_cast<int>(s_clients.size())) return nullptr;
+    return s_clients[index].lock();
 }
 
-bool MessageSender::SendClipboardText(const std::string& text) {
-    auto client = ActiveClient();
+bool MessageSender::SendClipboardText(const std::string& text, int profile) {
+    auto client = ClientOf(profile);
     if (!client) return false;
 
     nlohmann::ordered_json msg;
@@ -40,7 +41,7 @@ bool MessageSender::SendClipboardText(const std::string& text) {
 }
 
 void MessageSender::SendKeyEvent(const KeyEvent& keyEvent) {
-    if (auto client = ActiveClient()) {
+    if (auto client = ClientOf(ACTIVE_PROFILE)) {
         DEBUG_VERBOSE_F("KEYS", "Sending key: VK={}, pressed={}, scan={}, extended={}",
                        keyEvent.vk_code, keyEvent.pressed, keyEvent.scan_code, keyEvent.extended);
         client->SendKeyEvent(keyEvent.ToJson());

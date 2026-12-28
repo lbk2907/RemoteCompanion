@@ -4,7 +4,7 @@
 #include <android/log.h>
 #include <string>
 
-#define TAG "NVDARemote/Speech"
+#define TAG "RemoteCompanion/Speech"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
 
 bool Speech::s_initialized = false;

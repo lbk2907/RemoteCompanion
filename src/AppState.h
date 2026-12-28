@@ -24,7 +24,7 @@ public:
     static bool IsSendingKeys();
     static void SetActiveProfile(int profileIndex);
     static void ToggleForwarding();
-    static void CycleProfile();
+    static void CycleProfile(int step);  // 1 for the next connected computer, -1 for the previous one
     static void SetConnectedProfiles(const std::vector<int>& indices, const std::vector<std::string>& names);
     // Keeps the active profile when a profile before it is deleted and the ones after it move up.
     static void ProfileRemoved(int profileIndex);

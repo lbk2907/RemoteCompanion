@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">NVDA Remote Companion</string>
+    <string name="app_name">RemoteCompanion</string>
     <string name="notification_channel_name">Статус подключения</string>
     <string name="notification_channel_desc">Показывает активные удалённые подключения</string>
     <string name="notification_no_connections">Нет активных подключений</string>
@@ -20,6 +20,7 @@
     <string name="no_profiles">Профили не настроены. Нажмите «Добавить профиль» для создания.</string>
     <string name="profile_connected">Подключён</string>
     <string name="profile_disconnected">Отключён</string>
+    <string name="profile_reconnecting">Попытка подключения</string>
     <string name="profile_active">Активен</string>
     <string name="profile_sending_keys">Активен — отправка клавиш</string>
 
@@ -49,7 +50,7 @@
     <string name="enable_accessibility_service">Включить захват клавиатуры (служба доступности)</string>
     <string name="accessibility_service_already_enabled">Захват клавиатуры уже включён</string>
     <string name="accessibility_dialog_title">Включить захват клавиатуры</string>
-    <string name="accessibility_dialog_message">NVDA Remote Companion требует включения службы доступности для перехвата нажатий физических клавиш и их перенаправления на удалённый ПК. На следующем экране найдите «NVDA Remote Companion» и включите службу.</string>
+    <string name="accessibility_dialog_message">RemoteCompanion требует включения службы доступности для перехвата нажатий физических клавиш и их перенаправления на удалённый ПК. На следующем экране найдите «RemoteCompanion» и включите службу.</string>
     <string name="open_settings">Открыть настройки</string>
     <string name="keyboard_capture_limited_title">Захват клавиатуры ограничен</string>
     <string name="keyboard_capture_limited_message">Служба специальных возможностей не включена, поэтому клавиши передаются только когда приложение открыто и активно. Включите её, чтобы передавать клавиши из любого приложения.</string>
@@ -82,6 +83,8 @@
     <string name="tts_engine">Движок синтеза речи</string>
     <string name="select_tts_engine">Выбрать движок синтеза речи</string>
     <string name="tts_engine_default">Системный по умолчанию</string>
+    <string name="tts_voice">Голос</string>
+    <string name="select_tts_voice">Выбрать голос</string>
 
     <string name="delete_confirm_message">Удалить профиль «%s»? Это действие нельзя отменить.</string>
 
@@ -101,14 +104,16 @@
     <string name="error_saving_profile">Не удалось сохранить профиль</string>
     <string name="error_host_key_required">Адрес сервера и ключ обязательны к заполнению</string>
     <string name="error_connect_failed_generic">Не удалось подключиться</string>
+    <string name="error_connect_retrying">Не удалось подключиться. Попытка повторяется каждые несколько секунд.</string>
 
-    <string name="about_description">NVDA Remote Companion позволяет управлять удалённым компьютером с программой экранного доступа NVDA с вашего Android-устройства. Приложение перенаправляет ввод с клавиатуры и передаёт речь и звуки по защищённому соединению.</string>
-    <string name="about_author">Автор: Бека Гозалишвили (gozaltech)</string>
+    <string name="about_description">RemoteCompanion позволяет управлять удалённым компьютером с программой экранного доступа NVDA с вашего Android-устройства. Приложение перенаправляет ввод с клавиатуры и передаёт речь и звуки по защищённому соединению.</string>
+    <string name="about_author">Изменённая копия NVDARemoteCompanion, автор: Бека Гозалишвили (gozaltech)</string>
     <string name="about_version">Версия: %s</string>
+    <string name="version_and_build">%1$s, сборка %2$s</string>
     <string name="about_github">Репозиторий GitHub</string>
-    <string name="about_contact">Написать в Telegram</string>
+    <string name="about_contact">Автор оригинала в Telegram</string>
     <string name="about_report_issue">Сообщить о проблеме</string>
-    <string name="about_donate">Поддержать проект</string>
+    <string name="about_donate">Поддержать автора оригинала</string>
 
     <string name="update_check">Проверить обновления</string>
     <string name="update_checking">Проверка обновлений…</string>
@@ -131,7 +136,7 @@
     <string name="send_keys">Отправлять нажатия клавиш на удалённый ПК</string>
     <string name="touch_control">Сенсорное управление</string>
     <string name="touch_control_limited_title">Для сенсорного управления нужна служба специальных возможностей</string>
-    <string name="touch_control_limited_message">Пока включена программа экранного доступа, касания доходят до приложения только через его службу специальных возможностей. На следующем экране найдите «NVDA Remote Companion» и включите службу.</string>
+    <string name="touch_control_limited_message">Пока включена программа экранного доступа, касания доходят до приложения только через его службу специальных возможностей. На следующем экране найдите «RemoteCompanion» и включите службу.</string>
     <string name="touch_started">%s. Чтобы выйти, коснитесь дважды четырьмя пальцами.</string>
     <string name="touch_mode_text">Режим текста</string>
     <string name="touch_mode_object">Режим объектов</string>
