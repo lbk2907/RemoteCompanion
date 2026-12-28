@@ -39,6 +39,12 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".touch.TouchControlActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|density|fontScale|uiMode|locale|layoutDirection"
+            android:exported="false"
+            android:label="@string/touch_control" />
+
         <receiver
             android:name=".update.InstallResultReceiver"
             android:exported="false" />

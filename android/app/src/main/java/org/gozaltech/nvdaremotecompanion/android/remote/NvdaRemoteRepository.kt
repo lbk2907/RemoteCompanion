@@ -54,11 +54,10 @@ class NvdaRemoteRepository(
     @Synchronized
     fun shutdown() {
         if (!started) return
-        state.value.profiles
-            .filter { it.connected }
-            .forEach { NativeBridge.nativeDisconnect(it.index) }
+        desired.value = emptySet()
         NativeBridge.nativeShutdown()
         NativeBridge.events = null
+        state.value = RemoteState()
         started = false
     }
 
@@ -140,7 +139,6 @@ class NvdaRemoteRepository(
 
     suspend fun deleteProfile(index: Int) =
         withContext(Dispatchers.IO) {
-            if (NativeBridge.nativeIsConnected(index)) NativeBridge.nativeDisconnect(index)
             NativeBridge.nativeDeleteProfile(index)
             desired.update { set ->
                 set.filterNot { it == index }.map { if (it > index) it - 1 else it }.toSet()
@@ -189,3 +187,12 @@ class NvdaRemoteRepository(
         mainScope.launch { clipboard.write(text) }
     }
 }
+
+/** Turns the sending of keys on; false when it already was, or nothing is connected. */
+suspend fun NvdaRemoteRepository.startForwarding(): Boolean =
+    withContext(Dispatchers.IO) {
+        if (isSendingKeys) return@withContext false
+        NativeBridge.nativeToggleForwarding()
+        refreshState()
+        isSendingKeys
+    }

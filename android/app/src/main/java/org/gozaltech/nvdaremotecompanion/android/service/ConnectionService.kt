@@ -1,6 +1,7 @@
 package org.gozaltech.nvdaremotecompanion.android.service
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -51,6 +52,8 @@ class ConnectionService : Service() {
 
     private lateinit var wakeLock: PowerManager.WakeLock
 
+    private var exiting = false
+
     private val connectivityManager: ConnectivityManager
         get() = getSystemService(ConnectivityManager::class.java)
 
@@ -95,10 +98,26 @@ class ConnectionService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_EXIT) {
+            exit()
+            return START_NOT_STICKY
+        }
         val mediaCapable = intent?.getBooleanExtra(EXTRA_FOREGROUND_START, false) == true
         runCatching { startForegroundNotification(mediaCapable) }
             .onFailure { Log.w(TAG, "Could not enter the foreground: ${it.message}") }
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) = exit()
+
+    /** Ends the connections, the notification and the app's screens. */
+    private fun exit() {
+        if (exiting) return
+        exiting = true
+        settingsRepository.setExitedBlocking(true)
+        getSystemService(ActivityManager::class.java).appTasks.forEach { it.finishAndRemoveTask() }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     override fun onDestroy() {
@@ -148,11 +167,13 @@ class ConnectionService : Service() {
                 Intent(this, MainActivity::class.java),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
+        val exitIntent = PendingIntent.getService(this, 0, exit(this), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentIntent(contentIntent)
+            .addAction(0, getString(R.string.exit), exitIntent)
             .setOngoing(true)
             .setSilent(true)
             .build()
@@ -175,11 +196,15 @@ class ConnectionService : Service() {
 
     companion object {
         const val EXTRA_FOREGROUND_START = "foreground_start"
+        private const val ACTION_EXIT = "org.gozaltech.nvdaremotecompanion.android.EXIT"
 
         fun startedFromUi(context: Context): Intent =
             Intent(context, ConnectionService::class.java).putExtra(EXTRA_FOREGROUND_START, true)
 
         fun startedFromBackground(context: Context): Intent =
             Intent(context, ConnectionService::class.java)
+
+        fun exit(context: Context): Intent =
+            Intent(context, ConnectionService::class.java).setAction(ACTION_EXIT)
     }
 }

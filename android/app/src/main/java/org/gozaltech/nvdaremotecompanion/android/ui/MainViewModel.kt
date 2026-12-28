@@ -38,6 +38,8 @@ class MainViewModel(
 
     fun toggleForwarding() = repository.toggleForwarding()
 
+    fun reportNotConnected() = notify(R.string.clipboard_not_connected)
+
     fun deleteProfile(index: Int) {
         viewModelScope.launch {
             repository.deleteProfile(index)

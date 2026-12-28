@@ -17,4 +17,9 @@ class AccessibilityServiceStatus(private val context: Context) {
             .any { ComponentName.unflattenFromString(it.id) == component }
     }
         .getOrDefault(false)
+
+    /** With a screen reader on, the app only gets to know the touches through its service. */
+    fun touchesReachApp(): Boolean =
+        isEnabled() ||
+            !context.getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled
 }

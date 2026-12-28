@@ -43,6 +43,7 @@ import org.gozaltech.nvdaremotecompanion.android.R
 import org.gozaltech.nvdaremotecompanion.android.remote.RemoteProfile
 import org.gozaltech.nvdaremotecompanion.android.remote.RemoteState
 import org.gozaltech.nvdaremotecompanion.android.service.AccessibilityServiceStatus
+import org.gozaltech.nvdaremotecompanion.android.touch.TouchControlActivity
 import org.gozaltech.nvdaremotecompanion.android.ui.MainViewModel
 import org.koin.compose.koinInject
 
@@ -61,6 +62,7 @@ fun ProfilesScreen(
     val accessibilityStatus: AccessibilityServiceStatus = koinInject()
     var pendingDeletion by rememberSaveable { mutableStateOf<Int?>(null) }
     var showCaptureWarning by rememberSaveable { mutableStateOf(false) }
+    var showTouchControlNeeds by rememberSaveable { mutableStateOf(false) }
     var actionSheetFor by rememberSaveable { mutableStateOf<Int?>(null) }
 
     LazyColumn(
@@ -90,6 +92,21 @@ fun ProfilesScreen(
                         }
                     },
                 )
+            }
+        }
+        item {
+            OutlinedButton(
+                onClick = {
+                    when {
+                        state.connectedCount == 0 -> viewModel.reportNotConnected()
+                        !accessibilityStatus.touchesReachApp() -> showTouchControlNeeds = true
+                        else ->
+                            context.startActivity(Intent(context, TouchControlActivity::class.java))
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.touch_control))
             }
         }
         item {
@@ -163,6 +180,29 @@ fun ProfilesScreen(
                     }
                 ) {
                     Text(stringResource(R.string.continue_anyway))
+                }
+            },
+        )
+    }
+
+    if (showTouchControlNeeds) {
+        AlertDialog(
+            onDismissRequest = { showTouchControlNeeds = false },
+            title = { Text(stringResource(R.string.touch_control_limited_title)) },
+            text = { Text(stringResource(R.string.touch_control_limited_message)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showTouchControlNeeds = false
+                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    }
+                ) {
+                    Text(stringResource(R.string.open_settings))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTouchControlNeeds = false }) {
+                    Text(stringResource(android.R.string.cancel))
                 }
             },
         )

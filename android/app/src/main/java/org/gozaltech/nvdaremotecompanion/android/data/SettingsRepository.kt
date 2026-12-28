@@ -33,6 +33,7 @@ internal object SettingsKeys {
     val Pitch = floatPreferencesKey("tts_pitch")
     val Rate = floatPreferencesKey("tts_rate")
     val Volume = floatPreferencesKey("tts_volume")
+    val Exited = booleanPreferencesKey("exited")
 }
 
 internal fun Preferences.toAppSettings(): AppSettings {
@@ -85,4 +86,19 @@ class SettingsRepository(private val context: Context) {
             prefs.writeSettings(transform(prefs.toAppSettings()))
         }
     }
+
+    /**
+     * Whether the user exited the app. The system keeps the accessibility service running and
+     * starts it again when it likes; until the app is opened again, that must not bring the
+     * connections back.
+     */
+    fun hasExitedBlocking(): Boolean = runBlocking {
+        context.settingsStore.data.first()[SettingsKeys.Exited] == true
+    }
+
+    suspend fun setExited(exited: Boolean) {
+        context.settingsStore.edit { prefs -> prefs[SettingsKeys.Exited] = exited }
+    }
+
+    fun setExitedBlocking(exited: Boolean) = runBlocking { setExited(exited) }
 }

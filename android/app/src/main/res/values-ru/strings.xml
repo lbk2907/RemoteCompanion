@@ -11,6 +11,8 @@
         <item quantity="other">%d профилей подключено</item>
     </plurals>
 
+    <string name="exit">Выход</string>
+
     <string name="status_local">Статус: Локальный</string>
     <string name="status_active_profile">Активный: %s</string>
     <string name="status_sending_to">Отправка клавиш: %s</string>
@@ -38,7 +40,7 @@
     <string name="field_key">Ключ подключения</string>
     <string name="field_speech">Перенаправлять речь</string>
     <string name="field_sounds">Перенаправлять звуки NVDA</string>
-    <string name="field_mute_on_local">Заглушать при неактивном профиле</string>
+    <string name="field_mute_on_local">Заглушать, когда клавиши не отправляются</string>
     <string name="field_auto_connect">Автоподключение при запуске</string>
     <string name="profile_saved">Профиль сохранён</string>
     <string name="profile_deleted">Профиль удалён</string>
@@ -127,6 +129,14 @@
     <string name="update_install_failed">Ошибка установки обновления: %s</string>
 
     <string name="send_keys">Отправлять нажатия клавиш на удалённый ПК</string>
+    <string name="touch_control">Сенсорное управление</string>
+    <string name="touch_control_limited_title">Для сенсорного управления нужна служба специальных возможностей</string>
+    <string name="touch_control_limited_message">Пока включена программа экранного доступа, касания доходят до приложения только через его службу специальных возможностей. На следующем экране найдите «NVDA Remote Companion» и включите службу.</string>
+    <string name="touch_started">%s. Чтобы выйти, коснитесь дважды четырьмя пальцами.</string>
+    <string name="touch_mode_text">Режим текста</string>
+    <string name="touch_mode_object">Режим объектов</string>
+    <string name="touch_modifier_held">%s: удерживается</string>
+    <string name="touch_modifier_released">%s: отпущено</string>
     <string name="send_clipboard">Отправить буфер обмена на удалённый ПК</string>
     <string name="clipboard_sent">Буфер обмена отправлен на удалённый ПК</string>
     <string name="clipboard_empty">Буфер обмена пуст</string>

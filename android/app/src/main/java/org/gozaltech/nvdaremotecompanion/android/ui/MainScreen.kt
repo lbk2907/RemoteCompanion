@@ -11,12 +11,14 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -29,6 +31,7 @@ import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import org.gozaltech.nvdaremotecompanion.android.R
 import org.gozaltech.nvdaremotecompanion.android.remote.RemoteState
+import org.gozaltech.nvdaremotecompanion.android.service.ConnectionService
 import org.gozaltech.nvdaremotecompanion.android.ui.about.AboutScreen
 import org.gozaltech.nvdaremotecompanion.android.ui.nav.AboutRoute
 import org.gozaltech.nvdaremotecompanion.android.ui.nav.ProfileEditRoute
@@ -49,6 +52,7 @@ fun MainScreen() {
     val mainViewModel: MainViewModel = koinViewModel()
     val updateViewModel: UpdateViewModel = koinViewModel()
 
+    val context = LocalContext.current
     val remoteState by mainViewModel.state.collectAsStateWithLifecycle()
     val backStack = rememberNavBackStack(ProfilesRoute)
     val snackbarHostState = remember { SnackbarHostState() }
@@ -58,7 +62,12 @@ fun MainScreen() {
     LaunchedEffect(Unit) { updateViewModel.checkOnLaunch() }
 
     Scaffold(
-        topBar = { StatusTopBar(remoteState) },
+        topBar = {
+            StatusTopBar(
+                state = remoteState,
+                onExit = { context.startService(ConnectionService.exit(context)) },
+            )
+        },
         bottomBar = {
             NavigationBar {
                 TopLevelDestination.entries.forEach { destination ->
@@ -113,7 +122,7 @@ fun MainScreen() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun StatusTopBar(state: RemoteState) {
+private fun StatusTopBar(state: RemoteState, onExit: () -> Unit) {
     TopAppBar(
         title = {
             Column {
@@ -127,7 +136,8 @@ private fun StatusTopBar(state: RemoteState) {
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
-        }
+        },
+        actions = { TextButton(onClick = onExit) { Text(stringResource(R.string.exit)) } },
     )
 }
 

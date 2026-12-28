@@ -21,6 +21,7 @@ class BootReceiver : BroadcastReceiver(), KoinComponent {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 if (settingsRepository.current().autostart) {
+                    settingsRepository.setExited(false)
                     context.startForegroundService(ConnectionService.startedFromBackground(context))
                 }
             } finally {

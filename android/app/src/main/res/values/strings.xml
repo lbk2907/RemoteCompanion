@@ -10,6 +10,8 @@
         <item quantity="other">%d profiles connected</item>
     </plurals>
 
+    <string name="exit">Exit</string>
+
     <string name="status_local">Status: Local</string>
     <string name="status_active_profile">Active: %s</string>
     <string name="status_sending_to">Sending keys to: %s</string>
@@ -37,7 +39,7 @@
     <string name="field_key">Connection key</string>
     <string name="field_speech">Forward speech</string>
     <string name="field_sounds">Forward NVDA sounds</string>
-    <string name="field_mute_on_local">Mute when not active</string>
+    <string name="field_mute_on_local">Mute when not sending keys</string>
     <string name="field_auto_connect">Auto-connect on startup</string>
     <string name="profile_saved">Profile saved</string>
     <string name="profile_deleted">Profile deleted</string>
@@ -126,6 +128,19 @@
     <string name="update_install_failed">Update installation failed: %s</string>
 
     <string name="send_keys">Send Keys to Remote</string>
+    <string name="touch_control">Touch Control</string>
+    <string name="touch_control_limited_title">Touch control needs the accessibility service</string>
+    <string name="touch_control_limited_message">While a screen reader is on, touches only reach this app through its accessibility service. On the next screen, find \"NVDA Remote Companion\" and enable it.</string>
+    <string name="touch_started">%s. Double tap with four fingers to leave.</string>
+    <string name="touch_mode_text">Text mode</string>
+    <string name="touch_mode_object">Object mode</string>
+    <string name="touch_modifier_held">%s held</string>
+    <string name="touch_modifier_released">%s released</string>
+    <string name="touch_modifier_control" translatable="false">Control</string>
+    <string name="touch_modifier_shift" translatable="false">Shift</string>
+    <string name="touch_modifier_alt" translatable="false">Alt</string>
+    <string name="touch_modifier_windows" translatable="false">Windows</string>
+    <string name="touch_modifier_nvda" translatable="false">NVDA</string>
     <string name="send_clipboard">Send Clipboard to Remote</string>
     <string name="clipboard_sent">Clipboard sent to remote</string>
     <string name="clipboard_empty">Clipboard is empty</string>

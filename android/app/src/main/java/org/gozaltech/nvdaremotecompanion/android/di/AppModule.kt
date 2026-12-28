@@ -11,6 +11,7 @@ import org.gozaltech.nvdaremotecompanion.android.remote.NvdaRemoteRepository
 import org.gozaltech.nvdaremotecompanion.android.service.AccessibilityServiceStatus
 import org.gozaltech.nvdaremotecompanion.android.speech.SpeechBridge
 import org.gozaltech.nvdaremotecompanion.android.speech.TtsEngineCatalog
+import org.gozaltech.nvdaremotecompanion.android.touch.TouchPassthrough
 import org.gozaltech.nvdaremotecompanion.android.ui.MainViewModel
 import org.gozaltech.nvdaremotecompanion.android.ui.profileedit.ProfileEditViewModel
 import org.gozaltech.nvdaremotecompanion.android.ui.settings.SettingsViewModel
@@ -28,6 +29,7 @@ val appModule = module {
     single { SpeechBridge(androidContext()) }
     single { SoundBridge(androidContext()) }
     single { TtsEngineCatalog(androidContext()) }
+    single { TouchPassthrough() }
     single { KeyForwarder() }
     single { KeyEventRouter(get()) }
     single { AccessibilityServiceStatus(androidContext()) }
