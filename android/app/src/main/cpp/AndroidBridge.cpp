@@ -33,6 +33,9 @@ JavaVM* g_jvm = nullptr;
 
 static std::vector<std::unique_ptr<ConnectionManager>> g_managers;
 static ConfigFileData g_config;
+// The list: the places of the profiles in g_config, from the top to the bottom. Moving a profile changes only this. Its
+// place in g_config is the index that the app and its connection know it by, and stays the same.
+static std::vector<int> g_order;
 static std::string g_configPath;
 static std::mutex g_managersMutex;
 static std::mutex g_managerOperationsMutex;
@@ -79,6 +82,18 @@ static void NotifyForwardingChanged() {
     NotifyForwardingState(AppState::IsSendingKeys());
 }
 
+// Saves the profiles in the order of the list. Called with g_managersMutex held, as the next one is.
+static void SaveConfig() {
+    ConfigFileData ordered = g_config;
+    for (size_t i = 0; i < g_order.size(); i++) ordered.profiles[i] = g_config.profiles[g_order[i]];
+    ConfigFile::Save(g_configPath, ordered);
+}
+
+// Puts the profiles that are not in the list yet at its bottom.
+static void CompleteOrder() {
+    while (g_order.size() < g_config.profiles.size()) g_order.push_back(static_cast<int>(g_order.size()));
+}
+
 static ConnectionManager* ManagerAt(int idx) {
     if (idx < 0 || idx >= static_cast<int>(g_managers.size())) return nullptr;
     return g_managers[idx].get();
@@ -99,7 +114,7 @@ static void SyncConnectedProfiles() {
     std::lock_guard<std::mutex> lock(g_managersMutex);
     std::vector<int> indices;
     std::vector<std::string> names;
-    for (int i = 0; i < static_cast<int>(g_config.profiles.size()); i++) {
+    for (const int i : g_order) {
         if (IsManagerConnected(i)) {
             indices.push_back(i);
             names.push_back(g_config.profiles[i].name);
@@ -139,7 +154,9 @@ static void UpdateConfig(Change&& change) {
     std::vector<std::unique_ptr<ConnectionManager>> retired;
     std::lock_guard<std::mutex> lock(g_managersMutex);
 
-    if (change()) ConfigFile::Save(g_configPath, g_config);
+    const bool changed = change();
+    CompleteOrder();
+    if (changed) SaveConfig();
 
     const size_t count = g_config.profiles.size();
     if (g_managers.size() > count) {
@@ -201,6 +218,8 @@ NVDA_JNI(void, nativeInit)(
     {
         std::lock_guard<std::mutex> lock(g_managersMutex);
         g_managers.resize(g_config.profiles.size());
+        g_order.clear();
+        CompleteOrder();
     }
 
     jclass localCls = env->FindClass("com/remotecompanion/android/NativeBridge");
@@ -245,6 +264,7 @@ NVDA_JNI(void, nativeShutdown)(
     {
         std::lock_guard<std::mutex> lock(g_managersMutex);
         retired.swap(g_managers);
+        g_order.clear();
         g_config = {};
     }
     retired.clear();
@@ -342,10 +362,31 @@ NVDA_JNI(jboolean, nativeIsRetrying)(
     return manager && manager->IsRetrying() ? JNI_TRUE : JNI_FALSE;
 }
 
-NVDA_JNI(jint, nativeGetProfileCount)(
-        JNIEnv*, jobject) {
+NVDA_JNI(jintArray, nativeGetProfileOrder)(
+        JNIEnv* env, jobject) {
     std::lock_guard<std::mutex> lock(g_managersMutex);
-    return static_cast<jint>(g_config.profiles.size());
+    const jsize count = static_cast<jsize>(g_order.size());
+    jintArray order = env->NewIntArray(count);
+    if (order) env->SetIntArrayRegion(order, 0, count, g_order.data());
+    return order;
+}
+
+// Moves a profile this many places down the list, or up when it is negative, as far as the list goes.
+NVDA_JNI(void, nativeMoveProfile)(
+        JNIEnv*, jobject,
+        jint profileIndex, jint step) {
+    {
+        std::lock_guard<std::mutex> lock(g_managersMutex);
+        const auto found = std::find(g_order.begin(), g_order.end(), static_cast<int>(profileIndex));
+        if (found == g_order.end()) return;
+        const int from = static_cast<int>(found - g_order.begin());
+        const int to = std::clamp(from + static_cast<int>(step), 0, static_cast<int>(g_order.size()) - 1);
+        if (to == from) return;
+        g_order.erase(found);
+        g_order.insert(g_order.begin() + to, static_cast<int>(profileIndex));
+        SaveConfig();
+    }
+    SyncConnectedProfiles();  // the shortcut for the next computer follows the list
 }
 
 NVDA_JNI(jstring, nativeGetProfileName)(
@@ -418,6 +459,10 @@ NVDA_JNI(void, nativeDeleteProfile)(
         std::lock_guard<std::mutex> lock(g_managersMutex);
         g_config.profiles.erase(g_config.profiles.begin() + idx);
         g_managers.erase(g_managers.begin() + idx);
+        std::erase(g_order, idx);
+        for (int& place : g_order) {
+            if (place > idx) place--;
+        }
 
         // The profiles after it have moved up by one, and the last place is empty now.
         const int count = static_cast<int>(g_managers.size());
@@ -429,7 +474,7 @@ NVDA_JNI(void, nativeDeleteProfile)(
         AppState::ProfileRemoved(idx);
 
         ApplyProfileShortcuts();
-        ConfigFile::Save(g_configPath, g_config);
+        SaveConfig();
         LOGI("Profile deleted — %d profile(s)", count);
     }
     SyncConnectedProfiles();

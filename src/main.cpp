@@ -310,7 +310,7 @@ static void printHelpRun(const char* prog) {
 #else
     std::cout << "\nCommands to type while it runs:\n";
 #endif
-    std::cout << "  help, status, connect, disconnect, add, edit, delete, quit\n";
+    std::cout << "  help, status, connect, disconnect, add, edit, move, delete, quit\n";
 }
 
 static void printHelpCreateConfig(const char* prog) {
@@ -477,12 +477,50 @@ static std::optional<ConfigFileData> LoadConfig(const std::string& path) {
     return cfg;
 }
 
+static size_t CountConnected(const std::vector<ProfileStatus>& status) {
+    return std::count_if(status.begin(), status.end(), [](const ProfileStatus& p) { return p.IsConnected(); });
+}
+
+static void SayHowManyConnected(const ProfileList& profiles) {
+    const auto status = profiles.GetStatus();
+    const auto connected = CountConnected(status);
+    const bool none = std::none_of(status.begin(), status.end(),
+                                   [](const ProfileStatus& p) { return p.CanDisconnect(); });
+    if (status.empty()) Speech::Speak("There are no connections yet");
+    else if (connected == status.size()) Speech::Speak("All connected");
+    else if (none) Speech::Speak("All disconnected");
+    else Speech::Speak(std::to_string(connected) + " of " + std::to_string(status.size()) + " connected");
+}
+
+static void ReconnectAll(ProfileList& profiles) {
+    if (!profiles.ReconnectAll()) SayHowManyConnected(profiles);
+}
+
 #ifdef _WIN32
+static void ConnectAll(ProfileList& profiles) {
+    const bool started = profiles.StartConnectingAll([&profiles](const std::vector<std::string>& failures) {
+        std::string problems;
+        for (const auto& failure : failures) problems += (problems.empty() ? "" : "\n") + failure;
+        if (!problems.empty()) MainWindow::ShowProblem(problems);
+        // Every connection says "Connected" itself. With only one there is nothing to add to that.
+        else if (profiles.GetStatus().size() > 1) SayHowManyConnected(profiles);
+    });
+    if (!started) SayHowManyConnected(profiles);
+}
+
+static void DisconnectAll(ProfileList& profiles) {
+    if (!profiles.StartDisconnectingAll([&profiles] { SayHowManyConnected(profiles); })) SayHowManyConnected(profiles);
+}
+
 // The icon in the system tray and the window behind it.
 static void StartWindow(ProfileList& profiles, KeyboardHandler& keyboard, bool minimized) {
     const auto openVoiceSettings = [&profiles] {
         VoiceDialog::Open([&profiles](const VoiceSettings& voice) { profiles.SetVoice(voice); });
     };
+    const auto connectAll = [&profiles] { ConnectAll(profiles); };
+    const auto disconnectAll = [&profiles] { DisconnectAll(profiles); };
+    const auto reconnectAll = [&profiles] { ReconnectAll(profiles); };
+    const auto reinstallHook = [&keyboard] { keyboard.RequestReinstall(); };
     profiles.SetProblemCallback(MainWindow::ShowProblem);
 
     // The keys, the speech and the shortcuts work without the icon too.
@@ -491,15 +529,17 @@ static void StartWindow(ProfileList& profiles, KeyboardHandler& keyboard, bool m
     TrayIcon::SetProfileProvider([&profiles] {
         std::vector<TrayProfile> list;
         for (const auto& p : profiles.GetStatus()) {
-            list.push_back({p.id, p.config.name, p.IsConnected(), p.CanDisconnect()});
+            list.push_back({p.id, p.config.name, p.IsConnected(), p.CanConnect(), p.CanDisconnect()});
         }
         return list;
     });
     TrayIcon::SetProfileToggleCallback([&profiles](int id) {
         profiles.ToggleProfile(id, MainWindow::ShowConnectionFailure);
     });
-    TrayIcon::SetReconnectAllCallback([&profiles] { profiles.ReconnectAll(); });
-    TrayIcon::SetReinstallHookCallback([&keyboard] { keyboard.RequestReinstall(); });
+    TrayIcon::SetConnectAllCallback(connectAll);
+    TrayIcon::SetDisconnectAllCallback(disconnectAll);
+    TrayIcon::SetReconnectAllCallback(reconnectAll);
+    TrayIcon::SetReinstallHookCallback(reinstallHook);
     TrayIcon::SetSpeechProvider([] {
         TraySpeech speech;
         for (const auto& reader : Speech::Readers()) speech.readers.push_back({reader.id, reader.name});
@@ -515,7 +555,8 @@ static void StartWindow(ProfileList& profiles, KeyboardHandler& keyboard, bool m
         g_shutdown = true;
         PostThreadMessageW(g_mainThreadId, WM_NULL, 0, 0);
     };
-    MainWindow::Start(profiles, {openVoiceSettings, exit}, !minimized);
+    MainWindow::Start(profiles, {connectAll, disconnectAll, reconnectAll, reinstallHook, openVoiceSettings, exit},
+                      !minimized);
 }
 #endif
 
@@ -668,16 +709,14 @@ int main(int argc, char* argv[]) {
     profiles.SetSessionsChangedCallback([&keyboard]() { keyboard->NotifySessionsChanged(); });
     keyboard->SetReconnectCallback([&profiles]() {
         DEBUG_INFO("MAIN", "Reconnect all shortcut triggered");
-        profiles.ReconnectAll();
+        ReconnectAll(profiles);
     });
     keyboard->SetSessionsChangedCallback([&profiles]() {
         profiles.ApplySessions();
 #ifdef _WIN32
         MainWindow::Refresh();
         const auto status = profiles.GetStatus();
-        const auto connected = std::count_if(status.begin(), status.end(),
-                                             [](const ProfileStatus& p) { return p.IsConnected(); });
-        TrayIcon::SetTooltip(std::string(Config::APP_NAME) + " - " + std::to_string(connected) + "/" +
+        TrayIcon::SetTooltip(std::string(Config::APP_NAME) + " - " + std::to_string(CountConnected(status)) + "/" +
                              std::to_string(status.size()) + " connected");
 #endif
     });

@@ -13,7 +13,7 @@
 namespace ShortcutDialog {
     // The shortcuts that are for the whole program.
     struct GlobalShortcut {
-        int button;  // in the settings window
+        int button;  // in the window of ShortcutListDialog
         const char* what;
         std::optional<std::string> ConfigFileData::* setting;
         const char* preset;

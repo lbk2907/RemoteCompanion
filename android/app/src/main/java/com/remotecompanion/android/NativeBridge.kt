@@ -34,7 +34,8 @@ object NativeBridge {
 
     external fun nativeIsRetrying(profileIndex: Int): Boolean
 
-    external fun nativeGetProfileCount(): Int
+    /** The indices of the profiles, in the order of the list. */
+    external fun nativeGetProfileOrder(): IntArray
 
     external fun nativeGetProfileName(profileIndex: Int): String
 
@@ -55,6 +56,9 @@ object NativeBridge {
     )
 
     external fun nativeDeleteProfile(profileIndex: Int)
+
+    /** Moves a profile this many places down the list, or up. Its index stays the same. */
+    external fun nativeMoveProfile(profileIndex: Int, step: Int)
 
     external fun nativeGetConfigJson(): String
 

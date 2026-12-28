@@ -28,6 +28,8 @@ public:
     static void SetConnectedProfiles(const std::vector<int>& indices, const std::vector<std::string>& names);
     // Keeps the active profile when a profile before it is deleted and the ones after it move up.
     static void ProfileRemoved(int profileIndex);
+    // Two profiles have taken each other's place. The active one stays active, and goes on getting the keys.
+    static void ProfilesSwapped(int a, int b);
     static bool IsReleasingKeys();
     static int GetActiveProfile();
 };

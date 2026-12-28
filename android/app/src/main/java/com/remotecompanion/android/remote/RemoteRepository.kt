@@ -98,7 +98,7 @@ class RemoteRepository(
 
     fun autoConnectAll() {
         scope.launch {
-            for (index in 0 until NativeBridge.nativeGetProfileCount()) {
+            for (index in NativeBridge.nativeGetProfileOrder()) {
                 if (NativeBridge.nativeGetAutoConnect(index)) connect(index)
             }
         }
@@ -169,7 +169,7 @@ class RemoteRepository(
     private fun refresh() {
         val fallbackName = context.getString(R.string.app_name)
         val profiles =
-            (0 until NativeBridge.nativeGetProfileCount()).map { index ->
+            NativeBridge.nativeGetProfileOrder().map { index ->
                 RemoteProfile(
                     index = index,
                     name = NativeBridge.nativeGetProfileName(index).ifBlank { fallbackName },
@@ -200,6 +200,13 @@ class RemoteRepository(
         mainScope.launch { clipboard.write(text) }
     }
 }
+
+/** Moves a profile this many places down the list, or up when it is negative. */
+suspend fun RemoteRepository.moveProfile(index: Int, step: Int) =
+    withContext(Dispatchers.IO) {
+        NativeBridge.nativeMoveProfile(index, step)
+        refreshState()
+    }
 
 /** Turns the sending of keys on; false when it already was, or nothing is connected. */
 suspend fun RemoteRepository.startForwarding(): Boolean =

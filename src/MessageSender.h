@@ -20,6 +20,8 @@ public:
 
     static void SetNetworkClient(int index, std::shared_ptr<NetworkClient> client);
     static void SetActiveProfile(int index);
+    // Two profiles take each other's place. The keys go on to the same computer, without one going astray in between.
+    static void SwapProfiles(int a, int b);
     static void SendKeyEvent(const KeyEvent& keyEvent);
     // False when the profile is not connected, or there is no active one.
     static bool SendClipboardText(const std::string& text, int profile = ACTIVE_PROFILE);

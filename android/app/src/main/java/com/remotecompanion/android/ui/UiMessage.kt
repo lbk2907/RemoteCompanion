@@ -14,7 +14,7 @@ private val messageIds = AtomicLong()
 
 data class UiMessage(
     @param:StringRes val textRes: Int,
-    val arg: String? = null,
+    val args: List<Any> = emptyList(),
     val id: Long = messageIds.incrementAndGet(),
 )
 
@@ -22,12 +22,17 @@ data class UiMessage(
 fun UiMessageHost(messages: Flow<UiMessage>, snackbarHostState: SnackbarHostState) {
     val queue = remember { mutableStateListOf<UiMessage>() }
 
-    LaunchedEffect(messages) { messages.collect(queue::add) }
+    LaunchedEffect(messages) {
+        messages.collect { message ->
+            // Takes the place of an older one of its kind: only the last of several moves counts.
+            queue.removeAll { it.textRes == message.textRes }
+            queue.add(message)
+        }
+    }
 
     queue.firstOrNull()?.let { message ->
-        val text =
-            message.arg?.let { stringResource(message.textRes, it) }
-                ?: stringResource(message.textRes)
+        @Suppress("SpreadOperator")
+        val text = stringResource(message.textRes, *message.args.toTypedArray())
         LaunchedEffect(message.id) {
             snackbarHostState.showSnackbar(text)
             queue.remove(message)

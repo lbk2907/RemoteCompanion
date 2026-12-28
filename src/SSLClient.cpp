@@ -24,6 +24,11 @@
 namespace {
     using Clock = std::chrono::steady_clock;
 
+    // Mbed TLS has one store of keys for all connections, and is built without locks of its own: connections that were
+    // made at the same time made each other fail. So only one of them is in it at a time. Nothing waits in there: the
+    // sockets do not block.
+    std::mutex g_tlsMutex;
+
 #ifdef _WIN32
     using SocketHandle = SOCKET;
     constexpr SocketHandle NO_SOCKET = INVALID_SOCKET;
@@ -182,6 +187,7 @@ void SSLClient::InitContexts() {
 }
 
 bool SSLClient::InitializeSSL() {
+    std::lock_guard<std::mutex> tls(g_tlsMutex);
     const char* pers = "ssl_client";
     int ret = mbedtls_ctr_drbg_seed(&m_ctr_drbg, mbedtls_entropy_func, &m_entropy,
                                     (const unsigned char*)pers, strlen(pers));
@@ -209,8 +215,12 @@ bool SSLClient::InitializeSSL() {
 
 bool SSLClient::Handshake(const CancelCheck& cancelled) {
     const auto deadline = Clock::now() + std::chrono::milliseconds(Config::CONNECT_TIMEOUT_MS);
+    const auto goOn = [this] {
+        std::lock_guard<std::mutex> tls(g_tlsMutex);
+        return mbedtls_ssl_handshake(&m_ssl_ctx);
+    };
     int ret;
-    while ((ret = mbedtls_ssl_handshake(&m_ssl_ctx)) != 0) {
+    while ((ret = goOn()) != 0) {
         if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
             return Fail(DescribeSslError("SSL handshake failed", ret));
         }
@@ -225,6 +235,7 @@ bool SSLClient::Handshake(const CancelCheck& cancelled) {
 }
 
 void SSLClient::CleanupSSL() {
+    std::lock_guard<std::mutex> tls(g_tlsMutex);
     mbedtls_ssl_free(&m_ssl_ctx);
     mbedtls_ssl_config_free(&m_ssl_conf);
     mbedtls_ctr_drbg_free(&m_ctr_drbg);
@@ -277,6 +288,7 @@ void SSLClient::Disconnect() {
 
     if (wasConnected && m_net_ctx.fd != -1) {
         DEBUG_VERBOSE("SSL", "Sending close notify");
+        std::lock_guard<std::mutex> tls(g_tlsMutex);
         mbedtls_ssl_close_notify(&m_ssl_ctx);
     }
 
@@ -299,6 +311,7 @@ int SSLClient::Send(const char* data, int length) {
             std::lock_guard<std::mutex> lock(m_ioMutex);
             if (!IsConnected()) return -1;
 
+            std::lock_guard<std::mutex> tls(g_tlsMutex);
             const int ret = mbedtls_ssl_write(&m_ssl_ctx, (const unsigned char*)data + sent, length - sent);
             if (ret >= 0) {
                 sent += ret;
@@ -321,6 +334,7 @@ int SSLClient::Receive(char* buffer, int bufferSize) {
         return -1;
     }
 
+    std::lock_guard<std::mutex> tls(g_tlsMutex);
     const int ret = mbedtls_ssl_read(&m_ssl_ctx, (unsigned char*)buffer, bufferSize);
     if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE ||
         ret == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) {

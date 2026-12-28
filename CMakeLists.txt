@@ -105,8 +105,8 @@ if(WIN32)
         src/WavePlayer.cpp
         src/MainWindow.cpp
         src/ProfileDialog.cpp
-        src/SettingsDialog.cpp
         src/ShortcutDialog.cpp
+        src/ShortcutListDialog.cpp
         src/VoiceDialog.cpp
         src/Dialogs.rc
         src/RemoteCompanion.manifest
@@ -118,6 +118,14 @@ else()
 endif()
 
 add_executable(remotecompanion ${COMMON_SOURCES})
+
+# The number that Help, About shows. compiler.py makes the file when it is not there.
+set(APP_VERSION "unknown")
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/VERSION)
+    file(STRINGS VERSION APP_VERSION LIMIT_COUNT 1)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS VERSION)
+endif()
+set_source_files_properties(src/MainWindow.cpp PROPERTIES COMPILE_DEFINITIONS "APP_VERSION=\"${APP_VERSION}\"")
 
 target_include_directories(remotecompanion PRIVATE src)
 target_link_libraries(remotecompanion PRIVATE mbedtls mbedcrypto mbedx509 nlohmann_json::nlohmann_json prism)

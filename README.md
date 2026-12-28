@@ -45,7 +45,7 @@ yourself; the steps are further down.
 1. **Unpack** the zip into a folder of its own, for example `D:\RemoteCompanion`. Keep `prism.dll`,
    `nvdaControllerClient.dll` and `prism-licenses` beside the program.
 2. **Start** `RemoteCompanion.exe`. Its window opens.
-3. **Choose** Add.
+3. **Press** Control+N to add a connection.
 4. **Fill in** the server, the port and the key. The port is 6837 unless you were given another. The name can be
    blank.
 5. **Press** OK. The list says "Connected" as soon as the server has accepted the key.
@@ -61,12 +61,40 @@ The list has your connections: the name, the status and the shortcut of each. Th
 "Connecting", "Trying again" or "Not connected", with the reason when something went wrong.
 
 - Enter, on a connection in the list, connects or disconnects it.
+- Control+E, on a connection in the list, changes it.
+- Control+Up and Control+Down, on a connection in the list, move it up and down.
+- Control+Home and Control+End, on a connection in the list, move it to the top and to the bottom.
 - Delete, on a connection in the list, deletes it. The program asks first.
-- Connect, Disconnect, Edit and Delete are buttons for the connection that is selected in the list.
-- Add makes a new connection.
-- Settings has everything that is not for one connection alone.
-- Minimize, or the Escape key, leaves only the icon in the system tray. The program goes on working.
-- Exit ends the program.
+- The Applications key, Shift+F10 or a right click, on a connection, opens a menu with all of these.
+
+A new connection goes to the bottom. The order of the list is kept. It is also the order in which Control+Alt+F11 goes
+from one computer to the next, and the order in the icon's menu.
+
+Everything that is not for one connection alone is in the menu bar. Press Alt to go to it.
+
+The File menu, or Alt+F:
+
+- Add a connection, Control+N
+- Connect all, F5: connects every connection that is not connected
+- Disconnect all, F6: disconnects them all
+- Reconnect all, F7: ends the connections there are, and makes them again. A computer that is not connected stays as
+  it is
+- Reinstall the keyboard hook: see "The keyboard" below
+- Minimize to the system tray, Escape: leaves only the icon. The program goes on working
+- Exit, Alt+F4: ends the program
+
+The Options menu, or Alt+O. What is on is ticked, and every change is saved at once:
+
+- Speak through, Use direct speech for NVDA, and Voice settings: see "Speech" and "The voice" below
+- Play sounds: also the tones and sounds of the remote computers
+- Start minimized to the system tray
+- Shortcuts: a button for each shortcut of the program, with the keys it has now
+
+The Help menu, or Alt+H, has About, with the version.
+
+After Connect all and Disconnect all, the program says how many are connected, for example "All connected" or "2 of 3
+connected". F5, F6 and F7 also say it when there is nothing to do. When a connection fails, a message says which one,
+and why.
 
 A connection has these settings:
 
@@ -78,19 +106,12 @@ A connection has these settings:
 - Mute it while your keys are not sent to it
 - Play its NVDA sounds
 
-The settings of the program are:
-
-- Speak through, Use direct speech for NVDA, and Voice settings: see "Speech" and "The voice" below
-- Play sounds: also the tones and sounds of the remote computers
-- Start minimized to the system tray
-- Shortcuts: a button for each, with the keys it has now
-
 ### Setting a shortcut
 
 You press the keys, and do not have to write their names.
 
-1. **Choose** the button of the shortcut: in Settings, or in Add or Edit for the shortcut to one computer. A small
-   window opens.
+1. **Choose** the button of the shortcut: in Shortcuts, in the Options menu, or in Add or Edit for the shortcut to one
+   computer. A small window opens.
 2. **Press** the keys together, for example Control+Alt+F5. The small window closes, and the button has the new keys.
 3. **Press** OK.
 
@@ -100,27 +121,26 @@ You press the keys, and do not have to write their names.
 
 ### The system tray
 
-Press Escape in the window, or choose Minimize, and only the icon next to the clock is left: there is no window, and
-nothing in the taskbar. Closing the window with Alt+F4 does the same. The program goes on working.
+Press Escape in the window, or minimize it, and only the icon next to the clock is left: there is no window, and
+nothing in the taskbar. The program goes on working. Alt+F4 is different: it ends the program.
 
 To see the window again:
 
 1. **Press** Windows+B to go to the system tray.
 2. **Go** to the RemoteCompanion icon with the arrow keys. If it is not there, press Enter on "Show hidden icons"
    first.
-3. **Press** Enter on it. Its menu opens.
-4. **Choose** "Show main window".
+3. **Press** Enter on it.
 
 Starting the program once more shows the window too.
 
-To start that way, turn on "Start minimized to the system tray" in Settings, or start the program with
+To start that way, turn on "Start minimized to the system tray" in the Options menu, or start the program with
 `--background`.
 
-The icon's menu has:
+The Applications key, Shift+F10 or a right click, on the icon, opens its menu:
 
 - Show main window
 - Connections: connect or disconnect each one
-- Reconnect all
+- Connect all, Disconnect all and Reconnect all
 - Speak through
 - Use direct speech for NVDA
 - Voice settings
@@ -141,8 +161,8 @@ Press these on the computer you are sitting at. With one connection, Control+Alt
 - A connection can have a shortcut of its own, which goes straight to it. For example, when Office has Control+Alt+F5,
   these keys make Office the active one whenever it is connected. Then press Control+Alt+F12 to send your keys to it.
 - On Linux the first two are Control+Shift+F12 and Control+Shift+F11.
-- More shortcuts can be set in Settings: send the clipboard, reconnect everything, reinstall the keyboard hook, and
-  exit. They have no key until you give them one.
+- More can be set in Shortcuts, in the Options menu: send the clipboard, reconnect everything, reinstall the keyboard
+  hook, and exit. They have no key until you give them one.
 
 Holding a shortcut down does no more than pressing it once, and its key never reaches the remote computer. You can
 keep Control and Alt down and press F11 several times to go through the computers, and add Shift to go back.
@@ -153,15 +173,15 @@ The clipboard is sent as text. The program says "Clipboard sent", or why it was 
 program is using it, or the active computer is not connected.
 
 If the NVDA key stops reaching the remote computer after NVDA was restarted on this one, reinstall the keyboard hook,
-from the icon's menu, with the `reinstall-hook` command, or with a shortcut.
+from the File menu, from the icon's menu, with the `reinstall-hook` command, or with a shortcut.
 
 ### Speech
 
 The program speaks through your screen reader. It does so with [Prism](https://github.com/ethindp/prism), a library
 that knows many of them. Without a screen reader it speaks with a voice of this computer.
 
-- **Speak through**, in Settings and in the icon's menu, chooses what speaks. Automatic takes the screen reader that
-  is running, and a voice when none is.
+- **Speak through**, in the Options menu and in the icon's menu, chooses what speaks. Automatic takes the screen
+  reader that is running, and a voice when none is.
 - The screen readers are NVDA, JAWS, ZoomText, ZDSR, PC-Talker, Boy PC Reader, Sense Reader, System Access and
   Window-Eyes. On Linux it is Orca.
 - The voices are SAPI 5 and Windows OneCore. On Linux they are Speech Dispatcher and Spiel. Choose one of these to
@@ -186,7 +206,7 @@ reader does.
 
 In the window:
 
-1. **Open** Settings.
+1. **Open** the Options menu.
 2. **Choose** "Voice settings". It is in the icon's menu too.
 3. **Set** the voice and the numbers.
 4. **Press** Listen to hear them.
@@ -239,6 +259,8 @@ Names can have spaces, and letters of any language.
 - `add <name> <host> <key> [port] [shortcut] [auto_connect]`: the same in one line (no shortcut on Linux)
 - `edit <profile> <field> <value>`: change a field, with the names from the settings file below. For example,
   `edit Office name My office PC` gives a new name, and `edit Office shortcut none` takes the shortcut away
+- `move` or `mv`, with a profile and `up`, `down`, `top` or `bottom`: change its place in the list. For example,
+  `move Office up` moves it up by one, and `move Office top` moves it to the top
 - `delete` or `rm`, with a profile: delete it
 - `save`: keep the connection given on the command line as a profile
 - `clip`: send the text on the clipboard to the active computer
@@ -334,6 +356,24 @@ digit, `f1` to `f24`, `space`, `enter`, `escape`, `tab`, `backspace`, `insert`, 
 5. **Turn on** Send Keys to Remote. Everything you type on a connected keyboard now goes to the remote computer.
    Control+Alt+F12 on the keyboard does the same, and turns it off again. Control+Alt+F11 and Control+Alt+Shift+F11
    go to the next and the previous connected computer.
+
+### The menu of a profile
+
+A double tap on a profile connects it, and disconnects it again. Everything else is in its menu:
+
+1. **Double tap and hold** the profile. A screen reader has the same choices in its own menu of actions.
+2. **Choose** what to do.
+
+- Set as active profile chooses this computer for your keys, the clipboard and touch control. It is there while
+  another connected one is active. If your keys were being sent, turn on Send Keys to Remote again.
+- Send Clipboard to Remote is there while the profile is connected.
+- Edit opens its settings.
+- Move up, Move down, Move to the top and Move to the bottom change its place in the list. The app then says the new
+  place, for example "Office: 1 of 3".
+- Delete Profile asks first.
+
+A new profile goes to the bottom. The order of the list is kept. It is also the order in which Control+Alt+F11 goes
+from one computer to the next.
 
 ### If you have the old app
 

@@ -3,6 +3,8 @@
 #include "Config.h"
 #include "Debug.h"
 #include <nlohmann/json.hpp>
+#include <algorithm>
+#include <utility>
 
 std::vector<std::weak_ptr<NetworkClient>> MessageSender::s_clients;
 int MessageSender::s_activeProfile = -1;
@@ -19,6 +21,15 @@ void MessageSender::SetNetworkClient(int index, std::shared_ptr<NetworkClient> c
 void MessageSender::SetActiveProfile(int index) {
     std::lock_guard<std::mutex> lock(s_mutex);
     s_activeProfile = index;
+}
+
+void MessageSender::SwapProfiles(int a, int b) {
+    std::lock_guard<std::mutex> lock(s_mutex);
+    const size_t needed = static_cast<size_t>(std::max(a, b)) + 1;
+    if (s_clients.size() < needed) s_clients.resize(needed);
+    std::swap(s_clients[a], s_clients[b]);
+    if (s_activeProfile == a) s_activeProfile = b;
+    else if (s_activeProfile == b) s_activeProfile = a;
 }
 
 std::shared_ptr<NetworkClient> MessageSender::ClientOf(int profile) {

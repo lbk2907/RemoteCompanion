@@ -3,9 +3,11 @@
 #include "Debug.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <chrono>
 #include <fstream>
 #include <filesystem>
 #include <iterator>
+#include <thread>
 
 #ifdef _WIN32
 #include "WideText.h"
@@ -189,8 +191,13 @@ static bool WriteFile(const std::string& path, const std::string& text) {
     // The keys are in it, so whoever could not read the old file cannot read the new one either.
     if (replaces) fs::permissions(fresh, fs::status(target, error).permissions(), error);
 
-    fs::rename(fresh, target, error);
-    if (!error) return true;
+    // Windows refuses it while another program, a virus scanner for example, reads the old file.
+    constexpr int TRIES = 25;
+    for (int i = 0; i < TRIES; i++) {
+        if (i > 0) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        fs::rename(fresh, target, error);
+        if (!error) return true;
+    }
     DEBUG_ERROR("CONFIG", "Could not replace the settings file: " + error.message());
     fs::remove(fresh, error);
     return false;

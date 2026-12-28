@@ -18,14 +18,37 @@
 #define IDD_MAIN                 200
 #define IDC_MAIN_LABEL           201
 #define IDC_MAIN_LIST            202
-#define IDC_MAIN_CONNECT         203
-#define IDC_MAIN_DISCONNECT      204
-#define IDC_MAIN_ADD             205
-#define IDC_MAIN_EDIT            206
-#define IDC_MAIN_DELETE          207
-#define IDC_MAIN_SETTINGS        208
-#define IDC_MAIN_MINIMIZE        209
-#define IDC_MAIN_EXIT            210
+
+// The menu of a connection.
+#define IDM_CONNECT              210
+#define IDM_DISCONNECT           211
+#define IDM_EDIT                 212
+#define IDM_DELETE               213
+#define IDM_MOVE_UP              214
+#define IDM_MOVE_DOWN            215
+#define IDM_MOVE_TOP             216
+#define IDM_MOVE_BOTTOM          217
+
+#define IDR_MAIN_MENU            250
+#define IDR_MAIN_KEYS            251
+#define IDM_CONNECT_ALL          252
+#define IDM_CONNECT_ALL_KEY      253
+#define IDM_DISCONNECT_ALL       254
+#define IDM_DISCONNECT_ALL_KEY   255
+#define IDM_RECONNECT_ALL        256
+#define IDM_REINSTALL_HOOK       257
+#define IDM_MINIMIZE             258
+#define IDM_EXIT                 259
+#define IDM_DIRECT_NVDA          260
+#define IDM_VOICE                261
+#define IDM_SOUNDS               262
+#define IDM_START_MINIMIZED      263
+#define IDM_SHORTCUTS            264
+#define IDM_ABOUT                265
+#define IDM_RECONNECT_ALL_KEY    266
+#define IDM_ADD                  267
+// The first one of Speak through. The others come after it.
+#define IDM_READER_BASE          270
 
 #define IDD_PROFILE              300
 #define IDC_PROFILE_NAME         301
@@ -42,12 +65,7 @@
 #define IDC_SHORTCUT_TEXT        401
 #define IDC_SHORTCUT_NONE        402
 
-#define IDD_SETTINGS             500
-#define IDC_SETTINGS_READER      501
-#define IDC_SETTINGS_DIRECT      502
-#define IDC_SETTINGS_VOICE       503
-#define IDC_SETTINGS_AUDIO       504
-#define IDC_SETTINGS_MINIMIZED   505
+#define IDD_SHORTCUTS            500
 #define IDC_SHORTCUT_SEND_KEYS   511
 #define IDC_SHORTCUT_NEXT        512
 #define IDC_SHORTCUT_PREVIOUS    513

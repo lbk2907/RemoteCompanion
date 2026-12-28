@@ -31,6 +31,10 @@
     <string name="disconnect_profile">Disconnect %s</string>
     <string name="set_active_profile">Set %s as active profile</string>
     <string name="edit_profile">Edit %s</string>
+    <string name="move_up">Move up</string>
+    <string name="move_down">Move down</string>
+    <string name="move_to_top">Move to the top</string>
+    <string name="move_to_bottom">Move to the bottom</string>
 
     <string name="add_profile_title">Add Profile</string>
     <string name="edit_profile_title">Edit Profile</string>
@@ -44,6 +48,7 @@
     <string name="field_auto_connect">Auto-connect on startup</string>
     <string name="profile_saved">Profile saved</string>
     <string name="profile_deleted">Profile deleted</string>
+    <string name="profile_moved">%1$s: %2$d of %3$d</string>
 
     <string name="accessibility_service_description">Captures physical keyboard events and forwards them to the remote PC running NVDA.</string>
     <string name="enable_accessibility_service">Enable Keyboard Capture (Accessibility Service)</string>

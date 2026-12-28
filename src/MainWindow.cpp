@@ -1,14 +1,17 @@
 #ifdef _WIN32
 
 #include "MainWindow.h"
+#include "Audio.h"
 #include "Debug.h"
 #include "DialogIds.h"
 #include "DialogTools.h"
 #include "ProfileDialog.h"
-#include "SettingsDialog.h"
 #include "ShortcutDialog.h"
+#include "ShortcutListDialog.h"
+#include "Speech.h"
 #include "TrayIcon.h"
 #include <windows.h>
+#include <windowsx.h>
 #include <commctrl.h>
 #include <initguid.h>  // makes the next one define PROPID_ACC_ROLE
 #include <oleacc.h>
@@ -39,6 +42,10 @@ namespace {
     constexpr Column COLUMNS[] = {{"Name", 90}, {"Status", 150}, {"Shortcut", 80}};
     using Cells = std::array<std::string, std::size(COLUMNS)>;
 
+    // Places in the menu bar and in its Options.
+    constexpr int OPTIONS_MENU = 1;
+    constexpr int SPEAK_THROUGH_MENU = 0;
+
     struct Row {
         ProfileStatus profile;
         Cells cells;
@@ -48,7 +55,6 @@ namespace {
         ProfileList& profiles;
         MainWindow::Actions actions;
         std::vector<Row> rows{};  // as they are in the list on screen
-        bool refreshing = false;
     };
 
     std::thread g_thread;
@@ -58,10 +64,6 @@ namespace {
 
     HWND List(HWND window) {
         return GetDlgItem(window, IDC_MAIN_LIST);
-    }
-
-    void SetFocusTo(HWND window, HWND control) {
-        SendMessageW(window, WM_NEXTDLGCTL, reinterpret_cast<WPARAM>(control), TRUE);
     }
 
     // Into the system tray. Without an icon there the window goes to the taskbar, where the user can find it.
@@ -99,23 +101,64 @@ namespace {
         SendMessageW(List(window), LVM_ENSUREVISIBLE, row, FALSE);
     }
 
-    void UpdateButtons(HWND window, const Contents& contents) {
-        const auto selected = Selected(window, contents);
-        const bool canChange = selected && selected->state != ProfileState::Deleting;
-        const std::pair<int, bool> buttons[] = {
-            {IDC_MAIN_CONNECT, selected && selected->state == ProfileState::NotConnected},
-            {IDC_MAIN_DISCONNECT, selected && selected->CanDisconnect()},
-            {IDC_MAIN_EDIT, canChange},
-            {IDC_MAIN_DELETE, canChange},
+    // Whether a command of the menu of a connection can be used on the one in this row now.
+    bool IsPossible(int command, const Contents& contents, int row) {
+        const auto& profile = contents.rows[row].profile;
+        switch (command) {
+        case IDM_CONNECT:     return profile.state == ProfileState::NotConnected;
+        case IDM_DISCONNECT:  return profile.CanDisconnect();
+        case IDM_MOVE_UP:
+        case IDM_MOVE_TOP:    return row > 0;
+        case IDM_MOVE_DOWN:
+        case IDM_MOVE_BOTTOM: return row + 1 < Config::isize(contents.rows);
+        default:              return profile.state != ProfileState::Deleting;
+        }
+    }
+
+    HMENU OptionsMenu(HWND window) {
+        return GetSubMenu(GetMenu(window), OPTIONS_MENU);
+    }
+
+    // Speak through, with what this system can speak through.
+    void AddReaders(HWND window) {
+        const HMENU menu = CreatePopupMenu();
+        UINT id = IDM_READER_BASE;
+        for (const auto& reader : Speech::Readers()) {
+            AppendMenuW(menu, MF_STRING, id++, WideText::FromUtf8(reader.name).c_str());
+        }
+        InsertMenuW(OptionsMenu(window), SPEAK_THROUGH_MENU, MF_BYPOSITION | MF_POPUP,
+                    reinterpret_cast<UINT_PTR>(menu), L"Speak &through");
+    }
+
+    // The menu bar as things are now, just before it is shown.
+    void UpdateMenu(HWND window, const Contents& contents) {
+        const HMENU menu = GetMenu(window);
+        const auto& rows = contents.rows;
+        const auto enable = [menu](UINT item, bool enabled) {
+            EnableMenuItem(menu, item, enabled ? MF_ENABLED : MF_GRAYED);
         };
-        const HWND focus = GetFocus();
-        const HWND next = contents.rows.empty() ? GetDlgItem(window, IDC_MAIN_ADD) : List(window);
-        if (contents.rows.empty() && focus == List(window)) SetFocusTo(window, next);
-        for (const auto& [id, enabled] : buttons) {
-            const HWND button = GetDlgItem(window, id);
-            // A button that is switched off while it has the focus would leave the keyboard nowhere.
-            if (!enabled && focus == button) SetFocusTo(window, next);
-            EnableWindow(button, enabled);
+        const auto tick = [menu](UINT item, bool on) { CheckMenuItem(menu, item, on ? MF_CHECKED : MF_UNCHECKED); };
+
+        enable(IDM_CONNECT_ALL, std::any_of(rows.begin(), rows.end(),
+                                            [](const Row& row) { return row.profile.CanConnect(); }));
+        const bool canDisconnect = std::any_of(rows.begin(), rows.end(),
+                                               [](const Row& row) { return row.profile.CanDisconnect(); });
+        enable(IDM_DISCONNECT_ALL, canDisconnect);
+        enable(IDM_RECONNECT_ALL, canDisconnect);
+
+        const bool direct = Speech::IsDirectNvda();
+        tick(IDM_DIRECT_NVDA, direct);
+        tick(IDM_SOUNDS, Audio::IsEnabled());
+        tick(IDM_START_MINIMIZED, contents.profiles.GetSettings().background.value_or(false));
+
+        // Direct speech goes to NVDA whatever is chosen here.
+        EnableMenuItem(OptionsMenu(window), SPEAK_THROUGH_MENU, MF_BYPOSITION | (direct ? MF_GRAYED : MF_ENABLED));
+        const auto& readers = Speech::Readers();
+        const std::string chosen = Speech::GetReader();
+        const UINT last = IDM_READER_BASE + static_cast<UINT>(readers.size()) - 1;
+        for (UINT id = IDM_READER_BASE; id <= last; id++) {
+            if (chosen != readers[id - IDM_READER_BASE].id) continue;
+            CheckMenuRadioItem(menu, IDM_READER_BASE, last, id, MF_BYCOMMAND);
         }
     }
 
@@ -124,7 +167,6 @@ namespace {
         const auto profiles = contents.profiles.GetStatus();
         auto& rows = contents.rows;
         const int selected = SelectedRow(window);
-        contents.refreshing = true;
 
         for (int row = Config::isize(rows) - 1; row >= 0; row--) {
             const int id = rows[row].profile.id;
@@ -158,10 +200,19 @@ namespace {
         if (!rows.empty() && SelectedRow(window) < 0) {
             Select(window, std::clamp(selected, 0, Config::isize(rows) - 1));
         }
-        contents.refreshing = false;
-        DialogTools::SetText(window, IDC_MAIN_LABEL, rows.empty() ? "There are no &connections yet. Choose Add."
-                                                                  : "&Connections:");
-        UpdateButtons(window, contents);
+        DialogTools::SetText(window, IDC_MAIN_LABEL,
+                             rows.empty() ? "There are no connections yet. Press Control+N to add one."
+                                          : "Connections:");
+        // Windows says nothing to a screen reader when the last one goes: the list itself has the focus from then on.
+        if (rows.empty() && selected >= 0 && GetFocus() == List(window)) {
+            NotifyWinEvent(EVENT_OBJECT_FOCUS, List(window), OBJID_CLIENT, CHILDID_SELF);
+        }
+    }
+
+    void SelectConnection(HWND window, const Contents& contents, int id) {
+        for (int row = 0; row < Config::isize(contents.rows); row++) {
+            if (contents.rows[row].profile.id == id) Select(window, row);
+        }
     }
 
     void Add(HWND window, Contents& contents) {
@@ -171,10 +222,7 @@ namespace {
         const int id = contents.profiles.Add(*added);
         if (added->autoConnect) contents.profiles.StartConnecting(id, MainWindow::ShowConnectionFailure);
         Refresh(window, contents);
-        for (int row = 0; row < Config::isize(contents.rows); row++) {
-            if (contents.rows[row].profile.id == id) Select(window, row);
-        }
-        SetFocusTo(window, List(window));
+        SelectConnection(window, contents, id);
     }
 
     void Edit(HWND window, Contents& contents, const ProfileStatus& profile) {
@@ -197,6 +245,16 @@ namespace {
         if (answer == IDYES) contents.profiles.StartDeleting(profile.id);
     }
 
+    void Move(HWND window, Contents& contents, const ProfileStatus& profile, int step) {
+        const int row = std::clamp(SelectedRow(window) + step, 0, Config::isize(contents.rows) - 1);
+        if (!contents.profiles.Move(profile.id, step)) return;
+        // Its new place is selected before the rows change. A screen reader then reads this connection there, and not
+        // the one that comes to its old place.
+        Select(window, row);
+        Refresh(window, contents);
+        SelectConnection(window, contents, profile.id);
+    }
+
     void Toggle(Contents& contents, const ProfileStatus& profile) {
         if (profile.CanDisconnect()) contents.profiles.StartDisconnecting(profile.id);
         else if (profile.state == ProfileState::NotConnected) {
@@ -204,38 +262,106 @@ namespace {
         }
     }
 
-    void RunCommand(HWND window, Contents& contents, int command) {
+    void ShowAbout(HWND window) {
+        std::string version = APP_VERSION;
+        // Speech reads the dash as "minus".
+        if (const auto dash = version.find('-'); dash != std::string::npos) version.replace(dash, 1, ", build ");
+        DialogTools::ShowMessage(window, std::string(Config::APP_NAME) + "\nVersion " + version +
+                                 "\n\nA modified copy of NVDARemoteCompanion by Beka Gozalishvili (gozaltech).",
+                                 MB_OK | MB_ICONINFORMATION);
+    }
+
+    // The menu bar. False for a command that is not in it.
+    bool RunMenuCommand(HWND window, Contents& contents, int command) {
+        auto& profiles = contents.profiles;
         switch (command) {
-        case IDC_MAIN_ADD:
+        case IDM_ADD:
             Add(window, contents);
-            return;
-        case IDC_MAIN_SETTINGS:
-            SettingsDialog::Show(window, contents.profiles, contents.actions.openVoiceSettings);
-            return;
-        case IDC_MAIN_MINIMIZE:
+            return true;
+        case IDM_CONNECT_ALL:
+        case IDM_CONNECT_ALL_KEY:
+            contents.actions.connectAll();
+            return true;
+        case IDM_DISCONNECT_ALL:
+        case IDM_DISCONNECT_ALL_KEY:
+            contents.actions.disconnectAll();
+            return true;
+        case IDM_RECONNECT_ALL:
+        case IDM_RECONNECT_ALL_KEY:
+            contents.actions.reconnectAll();
+            return true;
+        case IDM_REINSTALL_HOOK:
+            contents.actions.reinstallHook();
+            return true;
+        case IDM_MINIMIZE:
         case IDCANCEL:  // Escape
             Hide(window);
-            return;
-        case IDC_MAIN_EXIT:
+            return true;
+        case IDM_EXIT:
             contents.actions.exit();
-            return;
+            return true;
+
+        case IDM_DIRECT_NVDA:
+            profiles.SetDirectNvda(!Speech::IsDirectNvda());
+            return true;
+        case IDM_VOICE:
+            contents.actions.openVoiceSettings();
+            return true;
+        case IDM_SOUNDS: {
+            const bool on = !Audio::IsEnabled();
+            Audio::SetEnabled(on);
+            profiles.ChangeSettings([on](ConfigFileData& settings) { settings.audio = on; });
+            return true;
+        }
+        case IDM_START_MINIMIZED:
+            profiles.ChangeSettings([](ConfigFileData& settings) {
+                settings.background = !settings.background.value_or(false);
+            });
+            return true;
+        case IDM_SHORTCUTS:
+            ShortcutListDialog::Show(window, profiles);
+            return true;
+
+        case IDM_ABOUT:
+            ShowAbout(window);
+            return true;
         }
 
+        const auto& readers = Speech::Readers();
+        const int reader = command - IDM_READER_BASE;
+        if (reader < 0 || reader >= Config::isize(readers)) return false;
+        profiles.SetSpeechReader(readers[reader].id);
+        return true;
+    }
+
+    void RunCommand(HWND window, Contents& contents, int command) {
+        if (RunMenuCommand(window, contents, command)) return;
         const auto selected = Selected(window, contents);
-        if (!selected) return;
+        // Its key does not know what is possible, and a menu that was open longer may not know it any more.
+        if (!selected || !IsPossible(command, contents, SelectedRow(window))) return;
         const ProfileStatus profile = *selected;  // the list goes on changing while a window is open
         switch (command) {
-        case IDC_MAIN_CONNECT:
-        case IDC_MAIN_DISCONNECT:
+        case IDM_CONNECT:
+        case IDM_DISCONNECT:
+        case IDOK:  // Enter
             Toggle(contents, profile);
             break;
-        case IDOK:  // Enter
-            if (GetFocus() == List(window)) Toggle(contents, profile);
-            break;
-        case IDC_MAIN_EDIT:
+        case IDM_EDIT:
             Edit(window, contents, profile);
             break;
-        case IDC_MAIN_DELETE:
+        case IDM_MOVE_UP:
+            Move(window, contents, profile, -1);
+            break;
+        case IDM_MOVE_DOWN:
+            Move(window, contents, profile, 1);
+            break;
+        case IDM_MOVE_TOP:
+            Move(window, contents, profile, -Config::isize(contents.rows));
+            break;
+        case IDM_MOVE_BOTTOM:
+            Move(window, contents, profile, Config::isize(contents.rows));
+            break;
+        case IDM_DELETE:
             Delete(window, contents, profile);
             break;
         }
@@ -243,19 +369,48 @@ namespace {
 
     void HandleList(HWND window, Contents& contents, const NMHDR& notification) {
         switch (notification.code) {
-        case LVN_ITEMCHANGED:
-            if (!contents.refreshing) UpdateButtons(window, contents);
-            break;
         case LVN_KEYDOWN:
-            if (reinterpret_cast<const NMLVKEYDOWN&>(notification).wVKey == VK_DELETE &&
-                IsWindowEnabled(GetDlgItem(window, IDC_MAIN_DELETE))) {
-                PostMessageW(window, WM_COMMAND, IDC_MAIN_DELETE, 0);
+            if (reinterpret_cast<const NMLVKEYDOWN&>(notification).wVKey == VK_DELETE) {
+                PostMessageW(window, WM_COMMAND, IDM_DELETE, 0);
             }
             break;
         case NM_DBLCLK:
             if (const auto selected = Selected(window, contents)) Toggle(contents, *selected);
             break;
         }
+    }
+
+    // Where the menu of the selected connection opens when no mouse asked for it: below its name.
+    POINT BelowSelected(HWND window) {
+        RECT name = {};
+        name.left = LVIR_LABEL;
+        SendMessageW(List(window), LVM_GETITEMRECT, std::max(SelectedRow(window), 0), reinterpret_cast<LPARAM>(&name));
+        POINT place = {name.left, name.bottom};
+        ClientToScreen(List(window), &place);
+        return place;
+    }
+
+    void ShowConnectionMenu(HWND window, const Contents& contents, POINT place) {
+        const UniqueMenu menu(CreatePopupMenu());
+        if (const auto selected = Selected(window, contents)) {
+            const auto add = [&](int command, const wchar_t* text) {
+                const bool possible = IsPossible(command, contents, SelectedRow(window));
+                AppendMenuW(menu.get(), possible ? MF_ENABLED : MF_GRAYED, command, text);
+            };
+            if (selected->CanDisconnect()) add(IDM_DISCONNECT, L"&Disconnect\tEnter");
+            else add(IDM_CONNECT, L"&Connect\tEnter");
+            add(IDM_EDIT, L"&Edit...\tCtrl+E");
+            add(IDM_MOVE_UP, L"Move &up\tCtrl+Up");
+            add(IDM_MOVE_DOWN, L"Move do&wn\tCtrl+Down");
+            add(IDM_MOVE_TOP, L"Move to the &top\tCtrl+Home");
+            add(IDM_MOVE_BOTTOM, L"Move to the &bottom\tCtrl+End");
+            add(IDM_DELETE, L"De&lete\tDel");
+            SetMenuDefaultItem(menu.get(), 0, TRUE);
+        } else {
+            // There is no connection yet: a menu that does not open would tell a screen reader user nothing.
+            AppendMenuW(menu.get(), MF_STRING, IDM_ADD, L"&Add a connection...\tCtrl+N");
+        }
+        TrackPopupMenu(menu.get(), TPM_RIGHTBUTTON, place.x, place.y, 0, window, nullptr);
     }
 
     std::optional<std::string> TakeProblem() {
@@ -291,18 +446,19 @@ namespace {
             column.iSubItem = i;
             SendMessageW(list, LVM_INSERTCOLUMNW, i, reinterpret_cast<LPARAM>(&column));
         }
+        AddReaders(window);
         Refresh(window, contents);
-        SetFocus(contents.rows.empty() ? GetDlgItem(window, IDC_MAIN_ADD) : list);
+        SetFocus(list);
     }
 
     // In front of everything else, and with the focus on the list when it was not on screen.
-    void ShowInFront(HWND window, const Contents& contents) {
+    void ShowInFront(HWND window) {
         const bool wasHidden = !IsWindowVisible(window) || IsIconic(window);
         ShowWindow(window, SW_SHOW);
         if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
         SetForegroundWindow(GetLastActivePopup(window));
         if (wasHidden && IsWindowEnabled(window)) {
-            SetFocusTo(window, contents.rows.empty() ? GetDlgItem(window, IDC_MAIN_ADD) : List(window));
+            SendMessageW(window, WM_NEXTDLGCTL, reinterpret_cast<WPARAM>(List(window)), TRUE);
         }
     }
 
@@ -323,16 +479,28 @@ namespace {
             if (wParam == IDC_MAIN_LIST) HandleList(window, *contents, *reinterpret_cast<const NMHDR*>(lParam));
             return FALSE;
 
+        case WM_INITMENU:
+            if (reinterpret_cast<HMENU>(wParam) == GetMenu(window)) UpdateMenu(window, *contents);
+            return TRUE;
+
+        case WM_CONTEXTMENU: {
+            if (reinterpret_cast<HWND>(wParam) != List(window)) return FALSE;
+            const POINT mouse = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            const bool byKeyboard = mouse.x == -1 && mouse.y == -1;
+            ShowConnectionMenu(window, *contents, byKeyboard ? BelowSelected(window) : mouse);
+            return TRUE;
+        }
+
         case WM_SIZE:
             if (wParam == SIZE_MINIMIZED && TrayIcon::IsThere()) ShowWindow(window, SW_HIDE);
             return FALSE;
 
         case WM_CLOSE:
-            Hide(window);
+            contents->actions.exit();
             return TRUE;
 
         case WM_SHOW:
-            ShowInFront(window, *contents);
+            ShowInFront(window);
             return TRUE;
 
         case WM_REFRESH:
@@ -397,8 +565,15 @@ namespace {
         // The way a Windows shortcut asks for, which can be minimized.
         if (visible) ShowWindow(window, SW_SHOWDEFAULT);
 
+        const HACCEL keys = LoadAcceleratorsW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDR_MAIN_KEYS));
+        constexpr LPARAM IS_REPEAT = 1 << 30;
         MSG message;
         while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+            // Holding a key down does no more than pressing it once, but goes on moving a connection.
+            const bool isArrow = message.wParam == VK_UP || message.wParam == VK_DOWN;
+            const bool held = message.message == WM_KEYDOWN && (message.lParam & IS_REPEAT) && !isArrow;
+            const bool isOurs = message.hwnd == window || IsChild(window, message.hwnd);
+            if (isOurs && !held && TranslateAcceleratorW(window, keys, &message)) continue;
             if (IsDialogMessageW(window, &message)) continue;
             TranslateMessage(&message);
             DispatchMessageW(&message);
@@ -458,7 +633,7 @@ void MainWindow::ShowProblem(const std::string& text) {
 }
 
 void MainWindow::ShowConnectionFailure(const std::string& name, const std::string& problem) {
-    ShowProblem("Failed to connect to " + name + ": " + problem + ".");
+    ShowProblem(ProfileList::FailureText(name, problem));
 }
 
 #endif

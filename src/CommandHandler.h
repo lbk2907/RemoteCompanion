@@ -31,6 +31,7 @@ private:
     void CmdDisconnect(const std::string& args);
     void CmdAdd(const std::string& args);
     void CmdEdit(const std::string& args);
+    void CmdMove(const std::string& args);
     void CmdDelete(const std::string& args);
     void CmdHelp();
     void CmdSave(const std::string& args);
@@ -46,6 +47,8 @@ private:
     // Also says so when there is none.
     std::optional<ProfileStatus> FindProfileOrSay(const std::string& nameOrIndex) const;
     void AppendProfile(const ProfileConfig& p);
+    // Says what was done with a profile, and its number in the list.
+    void SayPlace(const std::string& what, int id) const;
 
     ProfileList& m_profiles;
     std::function<void()> m_reinstallHookCallback;

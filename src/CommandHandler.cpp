@@ -180,6 +180,7 @@ void CommandHandler::HandleCommand(const std::string& line) {
         {{"disconnect", "dc"},          [](CommandHandler& h, const std::string& a){ h.CmdDisconnect(a); }},
         {{"add"},                       [](CommandHandler& h, const std::string& a){ h.CmdAdd(a); }},
         {{"edit"},                      [](CommandHandler& h, const std::string& a){ h.CmdEdit(a); }},
+        {{"move", "mv"},                [](CommandHandler& h, const std::string& a){ h.CmdMove(a); }},
         {{"delete", "rm"},              [](CommandHandler& h, const std::string& a){ h.CmdDelete(a); }},
         {{"save"},                      [](CommandHandler& h, const std::string& a){ h.CmdSave(a); }},
         {{"clip"},                      [](CommandHandler& h, const std::string&)  { h.CmdClip(); }},
@@ -505,6 +506,28 @@ void CommandHandler::CmdEdit(const std::string& args) {
               << std::endl;
 }
 
+void CommandHandler::CmdMove(const std::string& args) {
+    constexpr int WHOLE_LIST = 1'000'000;  // Move stops at the end of the list
+    static const std::unordered_map<std::string, int> steps = {
+        {"up", -1}, {"down", 1}, {"top", -WHOLE_LIST}, {"bottom", WHOLE_LIST},
+    };
+    // The last word says where to. What is before it is the profile, whose name can have spaces.
+    const auto words = SplitWords(args);
+    const auto step = words.size() < 2 ? steps.end() : steps.find(Lowered(words.back().first));
+    if (step == steps.end()) {
+        std::cout << "Usage: move <name or index> <up, down, top or bottom>" << std::endl;
+        return;
+    }
+    const auto profile = FindProfileOrSay(Config::TrimWhitespace(args.substr(0, words.back().second)));
+    if (!profile) return;
+    if (m_profiles.Move(profile->id, step->second)) {
+        SayPlace("Profile moved", profile->id);
+    } else {
+        std::cout << "Profile '" << profile->config.name << "' is already at the "
+                  << (step->second < 0 ? "top" : "bottom") << std::endl;
+    }
+}
+
 void CommandHandler::CmdDelete(const std::string& args) {
     if (args.empty()) {
         std::cout << "Usage: delete <name or index>" << std::endl;
@@ -531,6 +554,8 @@ void CommandHandler::CmdHelp() {
     std::cout << "                      Add a new profile (one-liner)" << std::endl;
     std::cout << "  edit <name|idx> <field> <value>" << std::endl;
     std::cout << "                      Edit a profile field (shortcut none: no shortcut)" << std::endl;
+    std::cout << "  move (mv) <name|idx> <up|down|top|bottom>" << std::endl;
+    std::cout << "                      Move a profile in the list" << std::endl;
     std::cout << "  delete (rm) <name|idx>  Delete a profile" << std::endl;
     std::cout << "  save [name|idx]         Save current interactive connection as a profile" << std::endl;
     std::cout << "  clip                    Send local clipboard text to the active remote" << std::endl;
@@ -609,10 +634,13 @@ std::optional<ProfileStatus> CommandHandler::FindProfileOrSay(const std::string&
 }
 
 void CommandHandler::AppendProfile(const ProfileConfig& p) {
-    const int id = m_profiles.Add(p);
+    SayPlace("Profile added", m_profiles.Add(p));
+}
+
+void CommandHandler::SayPlace(const std::string& what, int id) const {
     const auto profiles = m_profiles.GetStatus();
     for (int i = 0; i < Config::isize(profiles); i++) {
-        if (profiles[i].id == id) std::cout << "Profile added: [" << i << "] " << profiles[i].config.name << std::endl;
+        if (profiles[i].id == id) std::cout << what << ": [" << i << "] " << profiles[i].config.name << std::endl;
     }
 }
 

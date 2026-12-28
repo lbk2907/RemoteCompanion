@@ -21,6 +21,7 @@ struct TrayProfile {
     int id;
     std::string name;
     bool connected;
+    bool canConnect;
     bool canDisconnect;  // choosing it ends the connection, or the attempt to make one
 };
 
@@ -35,6 +36,7 @@ struct TraySpeech {
     bool directNvda;
 };
 
+// Enter on the icon, or a click, shows the program's window. The Applications key or a right click opens its menu.
 class TrayIcon {
 public:
     // The icon appears as soon as there is a taskbar, and comes back when the taskbar is started again.
@@ -49,6 +51,8 @@ public:
     static void SetShowWindowCallback(std::function<void()> callback);
     static void SetProfileProvider(std::function<std::vector<TrayProfile>()> provider);
     static void SetProfileToggleCallback(std::function<void(int id)> callback);
+    static void SetConnectAllCallback(std::function<void()> callback);
+    static void SetDisconnectAllCallback(std::function<void()> callback);
     static void SetReconnectAllCallback(std::function<void()> callback);
     static void SetReinstallHookCallback(std::function<void()> callback);
     static void SetSpeechProvider(std::function<TraySpeech()> provider);
@@ -59,6 +63,7 @@ public:
 private:
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     static void RebuildMenu();
+    static void ShowMenu(int x, int y);
     static void AddIcon();
 
     static HWND s_hwnd;
@@ -70,6 +75,8 @@ private:
     static std::function<void()>                     s_showWindowCallback;
     static std::function<std::vector<TrayProfile>()> s_profileProvider;
     static std::function<void(int)>                  s_profileToggleCallback;
+    static std::function<void()>                     s_connectAllCallback;
+    static std::function<void()>                     s_disconnectAllCallback;
     static std::function<void()>                     s_reconnectAllCallback;
     static std::function<void()>                     s_reinstallHookCallback;
     static std::function<TraySpeech()>               s_speechProvider;
@@ -92,6 +99,8 @@ private:
     static constexpr UINT ID_TRAY_DIRECT_NVDA   = 1004;
     static constexpr UINT ID_TRAY_VOICE_SETTINGS = 1005;
     static constexpr UINT ID_TRAY_SHOW_WINDOW   = 1006;
+    static constexpr UINT ID_TRAY_CONNECT_ALL   = 1007;
+    static constexpr UINT ID_TRAY_DISCONNECT_ALL = 1008;
     static constexpr UINT ID_TRAY_READER_BASE   = 1100;
     static constexpr UINT ID_TRAY_PROFILE_BASE  = 2000;
 };

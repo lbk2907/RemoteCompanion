@@ -67,9 +67,10 @@ void ConnectionManager::HandleIncomingMessage(std::string_view message) {
             DEBUG_INFO("CONN", "Successfully joined channel");
             DEBUG_VERBOSE_F("CONN", "Channel details: {}", msg.dump());
             self.m_client->SendBrailleInfo();
-            self.m_protocolHandshakeComplete = true;
             Audio::PlayWave("connected");
             Speech::Speak("Connected", false);
+            // Last, so that what is said about all connections comes after it.
+            self.m_protocolHandshakeComplete = true;
             DEBUG_INFO("CONN", "Protocol handshake complete");
         }},
         {Config::MSG_TYPE_CANCEL, [](ConnectionManager& self, const json&) {

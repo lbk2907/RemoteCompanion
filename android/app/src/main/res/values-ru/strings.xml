@@ -32,6 +32,10 @@
     <string name="disconnect_profile">Отключить %s</string>
     <string name="set_active_profile">Сделать %s активным профилем</string>
     <string name="edit_profile">Изменить %s</string>
+    <string name="move_up">Переместить вверх</string>
+    <string name="move_down">Переместить вниз</string>
+    <string name="move_to_top">Переместить в начало</string>
+    <string name="move_to_bottom">Переместить в конец</string>
 
     <string name="add_profile_title">Добавить профиль</string>
     <string name="edit_profile_title">Изменить профиль</string>
@@ -45,6 +49,7 @@
     <string name="field_auto_connect">Автоподключение при запуске</string>
     <string name="profile_saved">Профиль сохранён</string>
     <string name="profile_deleted">Профиль удалён</string>
+    <string name="profile_moved">%1$s: %2$d из %3$d</string>
 
     <string name="accessibility_service_description">Перехватывает нажатия физических клавиш и перенаправляет их на удалённый компьютер с NVDA.</string>
     <string name="enable_accessibility_service">Включить захват клавиатуры (служба доступности)</string>

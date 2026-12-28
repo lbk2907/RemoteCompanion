@@ -1,5 +1,6 @@
 package com.remotecompanion.android.remote
 
+/** The index is what the native code knows the profile by, not its place in the list. */
 data class RemoteProfile(
     val index: Int,
     val name: String,
@@ -20,6 +21,7 @@ enum class ClipboardResult {
     NOT_CONNECTED,
 }
 
+/** The profiles are in the order of the list. */
 data class RemoteState(
     val profiles: List<RemoteProfile> = emptyList(),
     val activeIndex: Int = -1,

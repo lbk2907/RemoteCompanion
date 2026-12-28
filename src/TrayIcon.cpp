@@ -4,6 +4,8 @@
 #include "Debug.h"
 #include "Config.h"
 #include "WideText.h"
+#include <windowsx.h>
+#include <algorithm>
 
 HWND TrayIcon::s_hwnd = nullptr;
 NOTIFYICONDATAW TrayIcon::s_nid = {};
@@ -13,6 +15,8 @@ UniqueMenu TrayIcon::s_menu;
 std::function<void()>                     TrayIcon::s_showWindowCallback;
 std::function<std::vector<TrayProfile>()> TrayIcon::s_profileProvider;
 std::function<void(int)>                  TrayIcon::s_profileToggleCallback;
+std::function<void()>                     TrayIcon::s_connectAllCallback;
+std::function<void()>                     TrayIcon::s_disconnectAllCallback;
 std::function<void()>                     TrayIcon::s_reconnectAllCallback;
 std::function<void()>                     TrayIcon::s_reinstallHookCallback;
 std::function<TraySpeech()>               TrayIcon::s_speechProvider;
@@ -43,6 +47,14 @@ void TrayIcon::SetProfileProvider(std::function<std::vector<TrayProfile>()> prov
 
 void TrayIcon::SetProfileToggleCallback(std::function<void(int id)> callback) {
     s_profileToggleCallback = std::move(callback);
+}
+
+void TrayIcon::SetConnectAllCallback(std::function<void()> callback) {
+    s_connectAllCallback = std::move(callback);
+}
+
+void TrayIcon::SetDisconnectAllCallback(std::function<void()> callback) {
+    s_disconnectAllCallback = std::move(callback);
 }
 
 void TrayIcon::SetReconnectAllCallback(std::function<void()> callback) {
@@ -83,6 +95,7 @@ static void AppendSeparator(HMENU menu) {
 void TrayIcon::RebuildMenu() {
     s_menu.reset(CreatePopupMenu());
     AppendItem(s_menu.get(), MF_STRING, ID_TRAY_SHOW_WINDOW, "Show main window");
+    SetMenuDefaultItem(s_menu.get(), ID_TRAY_SHOW_WINDOW, FALSE);  // what Enter on the icon does
     AppendSeparator(s_menu.get());
 
     if (s_profileProvider) {
@@ -96,7 +109,13 @@ void TrayIcon::RebuildMenu() {
         }
         AppendItem(s_menu.get(), MF_POPUP | (s_profiles.empty() ? MF_GRAYED : MF_ENABLED),
                    reinterpret_cast<UINT_PTR>(sub), "Connections");
-        AppendItem(s_menu.get(), MF_STRING, ID_TRAY_RECONNECT_ALL, "Reconnect all");
+        const bool canConnect = std::any_of(s_profiles.begin(), s_profiles.end(),
+                                            [](const TrayProfile& p) { return p.canConnect; });
+        const bool canDisconnect = std::any_of(s_profiles.begin(), s_profiles.end(),
+                                               [](const TrayProfile& p) { return p.canDisconnect; });
+        AppendItem(s_menu.get(), canConnect ? MF_ENABLED : MF_GRAYED, ID_TRAY_CONNECT_ALL, "Connect all");
+        AppendItem(s_menu.get(), canDisconnect ? MF_ENABLED : MF_GRAYED, ID_TRAY_DISCONNECT_ALL, "Disconnect all");
+        AppendItem(s_menu.get(), canDisconnect ? MF_ENABLED : MF_GRAYED, ID_TRAY_RECONNECT_ALL, "Reconnect all");
 
         AppendSeparator(s_menu.get());
     }
@@ -127,6 +146,21 @@ void TrayIcon::RebuildMenu() {
     AppendItem(s_menu.get(), MF_STRING, ID_TRAY_EXIT, "Exit");
 }
 
+void TrayIcon::ShowMenu(int x, int y) {
+    static bool showing = false;  // the menu that is open must not be taken away to make another
+    if (showing) return;
+    showing = true;
+    SetForegroundWindow(s_hwnd);
+    RebuildMenu();
+    const int id = TrackPopupMenu(s_menu.get(), TPM_RIGHTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD, x, y, 0, s_hwnd,
+                                  nullptr);
+    PostMessage(s_hwnd, WM_NULL, 0, 0);
+    showing = false;
+    if (id != 0) SendMessage(s_hwnd, WM_COMMAND, id, 0);
+    // Nothing was chosen: the focus goes back to the icon, not to a window that cannot be seen.
+    else Shell_NotifyIconW(NIM_SETFOCUS, &s_nid);
+}
+
 LRESULT CALLBACK TrayIcon::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     if (msg == s_taskbarCreated && msg != 0) {
         DEBUG_INFO("TRAY", "There is a new taskbar");
@@ -141,17 +175,14 @@ LRESULT CALLBACK TrayIcon::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         return 0;
 
     case WM_TRAYICON:
-        if (lParam == WM_RBUTTONUP || lParam == WM_LBUTTONUP) {
-            POINT pt;
-            GetCursorPos(&pt);
-            SetForegroundWindow(hwnd);
-            RebuildMenu();
-            const int id = TrackPopupMenu(s_menu.get(), TPM_RIGHTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD, pt.x, pt.y, 0,
-                                          hwnd, nullptr);
-            PostMessage(hwnd, WM_NULL, 0, 0);
-            if (id != 0) SendMessage(hwnd, WM_COMMAND, id, 0);
-            // Nothing was chosen: the focus goes back to the icon, not to a window that cannot be seen.
-            else Shell_NotifyIconW(NIM_SETFOCUS, &s_nid);
+        switch (LOWORD(lParam)) {
+        case NIN_SELECT:     // a click
+        case NIN_KEYSELECT:  // Enter or Space, which can come twice
+            if (s_showWindowCallback) s_showWindowCallback();
+            break;
+        case WM_CONTEXTMENU:
+            ShowMenu(GET_X_LPARAM(wParam), GET_Y_LPARAM(wParam));
+            break;
         }
         return 0;
 
@@ -166,6 +197,10 @@ LRESULT CALLBACK TrayIcon::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         } else if (id == ID_TRAY_REINSTALL_HOOK) {
             DEBUG_INFO("TRAY", "Reinstall keyboard hook requested from tray menu");
             if (s_reinstallHookCallback) s_reinstallHookCallback();
+        } else if (id == ID_TRAY_CONNECT_ALL) {
+            if (s_connectAllCallback) s_connectAllCallback();
+        } else if (id == ID_TRAY_DISCONNECT_ALL) {
+            if (s_disconnectAllCallback) s_disconnectAllCallback();
         } else if (id == ID_TRAY_RECONNECT_ALL) {
             DEBUG_INFO("TRAY", "Reconnect all requested from tray menu");
             if (s_reconnectAllCallback) s_reconnectAllCallback();
@@ -204,9 +239,11 @@ void TrayIcon::AddIcon() {
     // The name is given afterwards: a screen reader can read it twice when the icon is added with it.
     s_nid.uFlags = NIF_ICON | NIF_MESSAGE;
     s_added = Shell_NotifyIconW(NIM_ADD, &s_nid);
-    s_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    s_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
     if (s_added) {
         KillTimer(s_hwnd, TRY_AGAIN_TIMER);
+        s_nid.uVersion = NOTIFYICON_VERSION_4;  // it then tells Enter and the Applications key apart
+        Shell_NotifyIconW(NIM_SETVERSION, &s_nid);
         Shell_NotifyIconW(NIM_MODIFY, &s_nid);
         DEBUG_INFO("TRAY", "System tray icon added");
     } else {

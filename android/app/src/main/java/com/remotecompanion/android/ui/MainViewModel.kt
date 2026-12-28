@@ -10,6 +10,7 @@ import com.remotecompanion.android.remote.ClipboardResult
 import com.remotecompanion.android.remote.ConnectResult
 import com.remotecompanion.android.remote.RemoteRepository
 import com.remotecompanion.android.remote.RemoteState
+import com.remotecompanion.android.remote.moveProfile
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -53,6 +54,18 @@ class MainViewModel(
         }
     }
 
+    /** Moves a profile this many places down the list, or up, and says where it is then. */
+    fun moveProfile(index: Int, step: Int) {
+        viewModelScope.launch {
+            repository.moveProfile(index, step)
+            val profiles = state.value.profiles
+            val place = profiles.indexOfFirst { it.index == index }
+            if (place >= 0) {
+                notify(R.string.profile_moved, profiles[place].name, place + 1, profiles.size)
+            }
+        }
+    }
+
     fun sendClipboard(profileIndex: Int? = null) {
         when (repository.sendClipboard(profileIndex ?: repository.activeIndex)) {
             ClipboardResult.SENT -> notify(R.string.clipboard_sent)
@@ -84,7 +97,7 @@ class MainViewModel(
         }
     }
 
-    private fun notify(@StringRes textRes: Int) {
-        messageChannel.trySend(UiMessage(textRes))
+    private fun notify(@StringRes textRes: Int, vararg args: Any) {
+        messageChannel.trySend(UiMessage(textRes, args.toList()))
     }
 }

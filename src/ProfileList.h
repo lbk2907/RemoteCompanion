@@ -20,6 +20,8 @@ struct ProfileStatus {
     std::string problem;  // why it is not connected, when something went wrong
 
     bool IsConnected() const { return state == ProfileState::Connected; }
+    // There is no connection now. One that is tried again by itself can be tried at once.
+    bool CanConnect() const { return state == ProfileState::NotConnected || state == ProfileState::Retrying; }
     // There is a connection, or one is being made: what can be done with it is to end it.
     bool CanDisconnect() const {
         return state == ProfileState::Connected || state == ProfileState::Connecting || state == ProfileState::Retrying;
@@ -53,13 +55,20 @@ public:
 
     // These return at once and do their work in the background, one after another.
     using FailureCallback = std::function<void(const std::string& name, const std::string& problem)>;
+    // "Failed to connect to ...", for the user.
+    static std::string FailureText(const std::string& name, const std::string& problem);
     void ConnectAutoProfiles();
-    void ReconnectAll();
+    // Ends the connections there are, and makes them again. False when there is none.
+    bool ReconnectAll();
     void ToggleProfile(int id, FailureCallback onFailure = nullptr);
     void StartConnectingNew(const ProfileConfig& p, FailureCallback onFailure = nullptr);
     void StartConnecting(int id, FailureCallback onFailure = nullptr);
     void StartDisconnecting(int id);
     void StartDeleting(int id);
+    // The callbacks are called when it is done, the first one with a line about every failure. False, and no callback,
+    // when there is nothing to connect or to disconnect.
+    bool StartConnectingAll(std::function<void(const std::vector<std::string>& failures)> onDone);
+    bool StartDisconnectingAll(std::function<void()> onDone);
 
     // These wait until it is done. A new profile is not saved until Keep is called.
     bool ConnectNew(const ProfileConfig& p);
@@ -74,6 +83,9 @@ public:
     // Changes a profile and saves it. True when the server, the port or the key is another one: a connection there
     // is keeps the old ones, and takes over everything else.
     bool Edit(int id, ProfileConfig p);
+    // Moves a profile this many places down the list, or up when it is negative, as far as the list goes. Saves the new
+    // order. False when it stays where it is.
+    bool Move(int id, int step);
     // Makes a profile of a connection that was given on the command line.
     void Keep(int id, const std::string& name);
 
@@ -117,7 +129,8 @@ private:
     // The caller holds m_operationMutex. A profile that connects by itself is tried again after a failure;
     // alwaysRetry does that for the others too.
     bool ConnectSession(int id, bool alwaysRetry = false, const FailureCallback& onFailure = nullptr);
-    void ConnectSessions(const std::vector<int>& ids, bool alwaysRetry = false);
+    void ConnectSessions(const std::vector<int>& ids, bool alwaysRetry = false,
+                         const FailureCallback& onFailure = nullptr);
     void DisconnectSession(int id);
     std::vector<int> FindSessions(const std::function<bool(const Session&)>& wanted) const;
 

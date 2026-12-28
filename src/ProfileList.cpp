@@ -29,6 +29,10 @@ void ProfileList::SetSessionsChangedCallback(std::function<void()> callback) {
     m_sessionsChangedCallback = std::move(callback);
 }
 
+std::string ProfileList::FailureText(const std::string& name, const std::string& problem) {
+    return "Failed to connect to " + name + ": " + problem + ".";
+}
+
 void ProfileList::Report(const std::string& line) {
     if (m_reportCallback) m_reportCallback(line);
 }
@@ -130,20 +134,27 @@ void ProfileList::ConnectAutoProfiles() {
     });
 }
 
-void ProfileList::ReconnectAll() {
-    if (m_reconnectAllPending.exchange(true)) return;
+bool ProfileList::ReconnectAll() {
+    if (m_reconnectAllPending.exchange(true)) return true;
+    const auto status = GetStatus();
+    if (std::none_of(status.begin(), status.end(), [](const ProfileStatus& p) { return p.CanDisconnect(); })) {
+        m_reconnectAllPending = false;
+        return false;
+    }
     m_worker.Post([this] {
         {
             std::lock_guard<std::mutex> operation(m_operationMutex);
-            // Profiles that are connected by hand stay as they are until the user connects them.
-            const auto ids = FindSessions([](const Session& s) {
-                return s.connection || (s.config.autoConnect && !s.unsaved);
+            // The others stay as they are until the user connects them.
+            const auto ids = FindSessions([this](const Session& s) {
+                const ProfileState state = StateOf(s);
+                return state == ProfileState::Connected || state == ProfileState::Retrying;
             });
             for (int id : ids) DisconnectSession(id);
             ConnectSessions(ids, true);
         }
         m_reconnectAllPending = false;
     });
+    return true;
 }
 
 void ProfileList::ToggleProfile(int id, FailureCallback onFailure) {
@@ -176,6 +187,44 @@ void ProfileList::StartDeleting(int id) {
     m_worker.Post([this, id] { Delete(id); });
 }
 
+bool ProfileList::StartConnectingAll(std::function<void(const std::vector<std::string>&)> onDone) {
+    std::vector<int> ids;
+    for (const auto& p : GetStatus()) {
+        if (p.CanConnect()) ids.push_back(p.id);
+    }
+    if (ids.empty()) return false;
+
+    for (int id : ids) SetBusy(id, ProfileState::Connecting);
+    m_worker.Post([this, ids = std::move(ids), onDone = std::move(onDone)] {
+        std::mutex failuresMutex;  // several fail at the same time
+        std::vector<std::string> failures;
+        {
+            std::lock_guard<std::mutex> operation(m_operationMutex);
+            ConnectSessions(ids, false, [&](const std::string& name, const std::string& problem) {
+                std::lock_guard<std::mutex> lock(failuresMutex);
+                failures.push_back(FailureText(name, problem));
+            });
+        }
+        if (!m_shuttingDown) onDone(failures);
+    });
+    return true;
+}
+
+bool ProfileList::StartDisconnectingAll(std::function<void()> onDone) {
+    bool any = false;
+    for (const auto& p : GetStatus()) {
+        if (!p.CanDisconnect()) continue;
+        StartDisconnecting(p.id);
+        any = true;
+    }
+    if (any) {
+        m_worker.Post([this, onDone = std::move(onDone)] {
+            if (!m_shuttingDown) onDone();
+        });
+    }
+    return any;
+}
+
 int ProfileList::AddUnsaved(ProfileConfig p) {
     std::lock_guard<std::mutex> lock(m_sessionsMutex);
     const int id = m_nextId++;
@@ -205,7 +254,6 @@ void ProfileList::Disconnect(int id) {
 
 bool ProfileList::ConnectSession(int id, bool alwaysRetry, const FailureCallback& onFailure) {
     ProfileConfig p;
-    int profileIndex;
     bool keepTrying;
     std::shared_ptr<ConnectionManager> previous;
     const auto connection = std::make_shared<ConnectionManager>();
@@ -213,7 +261,7 @@ bool ProfileList::ConnectSession(int id, bool alwaysRetry, const FailureCallback
     bool started = false;
     {
         std::lock_guard<std::mutex> lock(m_sessionsMutex);
-        profileIndex = IndexOf(id);
+        const int profileIndex = IndexOf(id);
         if (profileIndex < 0) return false;
         auto& session = m_sessions[profileIndex];
         connected = session.connection && session.connection->IsConnected();
@@ -223,6 +271,7 @@ bool ProfileList::ConnectSession(int id, bool alwaysRetry, const FailureCallback
         const bool wanted = session.busy == ProfileState::NotConnected || session.busy == ProfileState::Connecting;
         if (!connected && wanted && !m_shuttingDown && !p.host.empty() && !p.key.empty()) {
             previous = std::exchange(session.connection, connection);
+            connection->SetProfileIndex(profileIndex);  // together with the line above: Move can change it from here on
             session.busy = ProfileState::Connecting;
             session.problem.clear();
             started = true;
@@ -235,7 +284,6 @@ bool ProfileList::ConnectSession(int id, bool alwaysRetry, const FailureCallback
         NotifySessionsChanged();
         Report("Connecting to " + p.name + " (" + p.host + ":" + std::to_string(p.port) + ")...");
         connection->ApplyProfileConfig(p);
-        connection->SetProfileIndex(profileIndex);
         connection->SetDisconnectCallback([this] { NotifySessionsChanged(); });
         connection->SetReconnectCallback([this] { NotifySessionsChanged(); });
         connected = connection->EstablishConnection(p.host, p.port, p.key, p.shortcut, keepTrying);
@@ -256,7 +304,7 @@ bool ProfileList::ConnectSession(int id, bool alwaysRetry, const FailureCallback
     }
     if (!problem.empty() && !connection->WasAborted() && !m_shuttingDown) {
         if (goesOn) problem += ". Trying again in the background";
-        Report("Failed to connect to " + p.name + ": " + problem + ".");
+        Report(FailureText(p.name, problem));
         if (onFailure) onFailure(p.name, problem);
     }
     failed.reset();
@@ -264,11 +312,11 @@ bool ProfileList::ConnectSession(int id, bool alwaysRetry, const FailureCallback
     return connected;
 }
 
-void ProfileList::ConnectSessions(const std::vector<int>& ids, bool alwaysRetry) {
+void ProfileList::ConnectSessions(const std::vector<int>& ids, bool alwaysRetry, const FailureCallback& onFailure) {
     // All at the same time: one server that does not answer must not keep the others waiting.
     std::vector<std::thread> attempts;
     for (int id : ids) {
-        attempts.emplace_back([this, id, alwaysRetry] { ConnectSession(id, alwaysRetry); });
+        attempts.emplace_back([this, id, alwaysRetry, &onFailure] { ConnectSession(id, alwaysRetry, onFailure); });
     }
     for (auto& attempt : attempts) attempt.join();
 }
@@ -358,6 +406,28 @@ bool ProfileList::Edit(int id, ProfileConfig p) {
     Save();
     NotifySessionsChanged();
     return otherServer;
+}
+
+bool ProfileList::Move(int id, int step) {
+    {
+        std::lock_guard<std::mutex> lock(m_sessionsMutex);
+        const int from = IndexOf(id);
+        if (from < 0) return false;
+        const int to = std::clamp(from + step, 0, Config::isize(m_sessions) - 1);
+        if (to == from) return false;
+        // One place at a time, so that the others keep their order.
+        const int one = to < from ? -1 : 1;
+        for (int i = from; i != to; i += one) {
+            std::swap(m_sessions[i], m_sessions[i + one]);
+            AppState::ProfilesSwapped(i, i + one);
+        }
+        for (int i = std::min(from, to); i <= std::max(from, to); i++) {
+            if (m_sessions[i].connection) m_sessions[i].connection->SetProfileIndex(i);
+        }
+    }
+    Save();
+    NotifySessionsChanged();
+    return true;
 }
 
 void ProfileList::Keep(int id, const std::string& name) {

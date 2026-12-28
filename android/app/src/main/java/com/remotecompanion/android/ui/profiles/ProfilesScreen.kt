@@ -128,7 +128,7 @@ fun ProfilesScreen(
                 actions =
                     profileActions(
                         profile = profile,
-                        isActive = profile.index == state.activeIndex,
+                        state = state,
                         viewModel = viewModel,
                         onEdit = onEditProfile,
                         onDelete = { pendingDeletion = it },
@@ -147,7 +147,7 @@ fun ProfilesScreen(
                     actions =
                         profileActions(
                             profile = profile,
-                            isActive = profile.index == state.activeIndex,
+                            state = state,
                             viewModel = viewModel,
                             onEdit = onEditProfile,
                             onDelete = { pendingDeletion = it },
@@ -224,7 +224,7 @@ fun ProfilesScreen(
 @Composable
 private fun profileActions(
     profile: RemoteProfile,
-    isActive: Boolean,
+    state: RemoteState,
     viewModel: MainViewModel,
     onEdit: (Int) -> Unit,
     onDelete: (Int) -> Unit,
@@ -240,10 +240,13 @@ private fun profileActions(
             }
         }
 
+    val place = state.profiles.indexOf(profile)
+    val last = state.profiles.lastIndex
+
     val all = buildList {
         add(toggleConnection)
         if (profile.connected) {
-            if (!isActive) {
+            if (profile.index != state.activeIndex) {
                 add(
                     ProfileAction(stringResource(R.string.set_active_profile, profile.name)) {
                         viewModel.setActiveProfile(profile.index)
@@ -261,6 +264,34 @@ private fun profileActions(
                 onEdit(profile.index)
             }
         )
+        if (place > 0) {
+            add(
+                ProfileAction(stringResource(R.string.move_up)) {
+                    viewModel.moveProfile(profile.index, -1)
+                }
+            )
+        }
+        if (place < last) {
+            add(
+                ProfileAction(stringResource(R.string.move_down)) {
+                    viewModel.moveProfile(profile.index, 1)
+                }
+            )
+        }
+        if (place > 0) {
+            add(
+                ProfileAction(stringResource(R.string.move_to_top)) {
+                    viewModel.moveProfile(profile.index, -place)
+                }
+            )
+        }
+        if (place < last) {
+            add(
+                ProfileAction(stringResource(R.string.move_to_bottom)) {
+                    viewModel.moveProfile(profile.index, last - place)
+                }
+            )
+        }
         add(ProfileAction(stringResource(R.string.delete_profile)) { onDelete(profile.index) })
     }
 

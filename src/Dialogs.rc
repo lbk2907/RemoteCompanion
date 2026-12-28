@@ -36,9 +36,10 @@ BEGIN
 END
 
 // A window and not a dialog: its class is registered in MainWindow.cpp.
-IDD_MAIN DIALOGEX 0, 0, 340, 190
+IDD_MAIN DIALOGEX 0, 0, 340, 151
 STYLE DS_CENTER | DS_SHELLFONT | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
 CAPTION "RemoteCompanion"
+MENU IDR_MAIN_MENU
 CLASS "RemoteCompanionWindow"
 FONT 8, "MS Shell Dlg"
 BEGIN
@@ -46,15 +47,51 @@ BEGIN
     CONTROL         "", IDC_MAIN_LIST, "SysListView32",
                     LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP,
                     7, 18, 326, 126
+END
 
-    PUSHBUTTON      "C&onnect", IDC_MAIN_CONNECT, 7, 150, 62, 14
-    PUSHBUTTON      "&Disconnect", IDC_MAIN_DISCONNECT, 73, 150, 62, 14
-    PUSHBUTTON      "&Add...", IDC_MAIN_ADD, 139, 150, 62, 14
-    PUSHBUTTON      "&Edit...", IDC_MAIN_EDIT, 205, 150, 62, 14
-    PUSHBUTTON      "De&lete", IDC_MAIN_DELETE, 271, 150, 62, 14
-    PUSHBUTTON      "&Settings...", IDC_MAIN_SETTINGS, 7, 169, 62, 14
-    PUSHBUTTON      "&Minimize", IDC_MAIN_MINIMIZE, 205, 169, 62, 14
-    PUSHBUTTON      "E&xit", IDC_MAIN_EXIT, 271, 169, 62, 14
+// MainWindow.cpp puts Speak through before the first option, and ticks the options that are on.
+IDR_MAIN_MENU MENU
+BEGIN
+    POPUP "&File"
+    BEGIN
+        MENUITEM "&Add a connection...\tCtrl+N", IDM_ADD
+        MENUITEM SEPARATOR
+        MENUITEM "&Connect all\tF5", IDM_CONNECT_ALL
+        MENUITEM "&Disconnect all\tF6", IDM_DISCONNECT_ALL
+        MENUITEM "&Reconnect all\tF7", IDM_RECONNECT_ALL
+        MENUITEM SEPARATOR
+        MENUITEM "Reinstall the &keyboard hook", IDM_REINSTALL_HOOK
+        MENUITEM SEPARATOR
+        MENUITEM "&Minimize to the system tray\tEsc", IDM_MINIMIZE
+        MENUITEM "E&xit\tAlt+F4", IDM_EXIT
+    END
+    POPUP "&Options"
+    BEGIN
+        MENUITEM "Use &direct speech for NVDA", IDM_DIRECT_NVDA
+        MENUITEM "&Voice settings...", IDM_VOICE
+        MENUITEM "&Play sounds", IDM_SOUNDS
+        MENUITEM "Start &minimized to the system tray", IDM_START_MINIMIZED
+        MENUITEM "&Shortcuts...", IDM_SHORTCUTS
+    END
+    POPUP "&Help"
+    BEGIN
+        MENUITEM "&About RemoteCompanion", IDM_ABOUT
+    END
+END
+
+// F5, F6 and F7 have commands of their own, because Windows ignores the key of a menu item that is unavailable. They
+// then say how many are connected.
+IDR_MAIN_KEYS ACCELERATORS
+BEGIN
+    VK_F5, IDM_CONNECT_ALL_KEY, VIRTKEY
+    VK_F6, IDM_DISCONNECT_ALL_KEY, VIRTKEY
+    VK_F7, IDM_RECONNECT_ALL_KEY, VIRTKEY
+    "N", IDM_ADD, VIRTKEY, CONTROL
+    "E", IDM_EDIT, VIRTKEY, CONTROL
+    VK_UP, IDM_MOVE_UP, VIRTKEY, CONTROL
+    VK_DOWN, IDM_MOVE_DOWN, VIRTKEY, CONTROL
+    VK_HOME, IDM_MOVE_TOP, VIRTKEY, CONTROL
+    VK_END, IDM_MOVE_BOTTOM, VIRTKEY, CONTROL
 END
 
 IDD_PROFILE DIALOGEX 0, 0, 260, 194
@@ -92,27 +129,19 @@ BEGIN
     PUSHBUTTON      "&No shortcut", IDC_SHORTCUT_NONE, 7, 63, 60, 14
 END
 
-IDD_SETTINGS DIALOGEX 0, 0, 280, 246
+IDD_SHORTCUTS DIALOGEX 0, 0, 266, 141
 STYLE DS_MODALFRAME | DS_CENTER | DS_SHELLFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Settings"
+CAPTION "Shortcuts"
 FONT 8, "MS Shell Dlg"
 BEGIN
-    LTEXT           "Speak &through:", IDC_STATIC, 7, 9, 80, 8
-    COMBOBOX        IDC_SETTINGS_READER, 90, 7, 183, 200, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    AUTOCHECKBOX    "Use &direct speech for NVDA", IDC_SETTINGS_DIRECT, 7, 27, 266, 10
-    PUSHBUTTON      "&Voice settings...", IDC_SETTINGS_VOICE, 7, 42, 80, 14
-    AUTOCHECKBOX    "&Play sounds", IDC_SETTINGS_AUDIO, 7, 63, 266, 10
-    AUTOCHECKBOX    "Start &minimized to the system tray", IDC_SETTINGS_MINIMIZED, 7, 78, 266, 10
+    PUSHBUTTON      "", IDC_SHORTCUT_SEND_KEYS, 7, 7, 252, 14, BS_LEFT
+    PUSHBUTTON      "", IDC_SHORTCUT_NEXT, 7, 22, 252, 14, BS_LEFT
+    PUSHBUTTON      "", IDC_SHORTCUT_PREVIOUS, 7, 37, 252, 14, BS_LEFT
+    PUSHBUTTON      "", IDC_SHORTCUT_CLIPBOARD, 7, 52, 252, 14, BS_LEFT
+    PUSHBUTTON      "", IDC_SHORTCUT_RECONNECT, 7, 67, 252, 14, BS_LEFT
+    PUSHBUTTON      "", IDC_SHORTCUT_HOOK, 7, 82, 252, 14, BS_LEFT
+    PUSHBUTTON      "", IDC_SHORTCUT_EXIT, 7, 97, 252, 14, BS_LEFT
 
-    GROUPBOX        "Shortcuts", IDC_STATIC, 7, 94, 266, 124
-    PUSHBUTTON      "", IDC_SHORTCUT_SEND_KEYS, 14, 106, 252, 14, BS_LEFT
-    PUSHBUTTON      "", IDC_SHORTCUT_NEXT, 14, 121, 252, 14, BS_LEFT
-    PUSHBUTTON      "", IDC_SHORTCUT_PREVIOUS, 14, 136, 252, 14, BS_LEFT
-    PUSHBUTTON      "", IDC_SHORTCUT_CLIPBOARD, 14, 151, 252, 14, BS_LEFT
-    PUSHBUTTON      "", IDC_SHORTCUT_RECONNECT, 14, 166, 252, 14, BS_LEFT
-    PUSHBUTTON      "", IDC_SHORTCUT_HOOK, 14, 181, 252, 14, BS_LEFT
-    PUSHBUTTON      "", IDC_SHORTCUT_EXIT, 14, 196, 252, 14, BS_LEFT
-
-    DEFPUSHBUTTON   "OK", IDOK, 150, 225, 60, 14
-    PUSHBUTTON      "Cancel", IDCANCEL, 213, 225, 60, 14
+    DEFPUSHBUTTON   "OK", IDOK, 136, 120, 60, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 199, 120, 60, 14
 END

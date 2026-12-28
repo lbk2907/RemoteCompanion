@@ -126,6 +126,14 @@ void AppState::ProfileRemoved(int profileIndex) {
     }
 }
 
+void AppState::ProfilesSwapped(int a, int b) {
+    StateLock lock(g_mutex);
+    const auto newPlace = [a, b](int index) { return index == a ? b : index == b ? a : index; };
+    MessageSender::SwapProfiles(a, b);
+    g_activeProfile = newPlace(g_activeProfile);
+    for (int& index : g_connectedProfiles) index = newPlace(index);
+}
+
 bool AppState::IsReleasingKeys() {
     return g_releasingKeys;
 }
