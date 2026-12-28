@@ -1,9 +1,11 @@
 #pragma once
+#include "BackgroundWorker.h"
 #include "ConnectionManager.h"
 #include "ConfigFile.h"
 #include "Config.h"
 #include <vector>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <functional>
 #include <atomic>
@@ -12,16 +14,22 @@ extern std::atomic<bool> g_shutdown;
 
 struct ProfileSession {
     ProfileConfig config;
-    std::unique_ptr<ConnectionManager> connection;
-    int shortcutIndex = -1;
+    std::shared_ptr<ConnectionManager> connection;
     bool unsaved = false;
 };
 
+struct ProfileStatus {
+    std::string name;
+    bool connected;
+};
+
+// Connecting takes seconds, so it happens on the console's thread or in the background, never on the thread
+// that has the keyboard hook. That thread only calls ApplySessions, after every change.
 class CommandHandler {
 public:
     CommandHandler(std::string configPath, ConfigFileData configData);
+    ~CommandHandler();
 
-    int ConnectAutoProfiles();
     bool ConnectInteractive();
     bool ConnectFromParams(const ProfileConfig& p);
     void RunCommandLoop();
@@ -29,18 +37,27 @@ public:
     static bool AddProfileInteractive(const std::string& configPath, ConfigFileData& cfg,
                                       ProfileConfig partial = {});
 
-    const std::vector<ProfileSession>& GetSessions() const { return m_sessions; }
-    int GetSessionCount() const { return Config::isize(m_sessions); }
-
+    // These three return at once and do their work in the background.
+    void ConnectAutoProfiles();
     void ReconnectAll();
     void ToggleProfile(int index);
-    void UpdateNetworkClients();
-    void SetDisconnectCallback(std::function<void()> callback);
-    void SetReconnectCallback(std::function<void()> callback);
 
-    int CountConnectedSessions() const;
-    bool HasAnyConnected() const;
-    bool HasDisconnectedSessions() const;
+    // What the program speaks through. The choice is saved.
+    void SetSpeechReader(const std::string& id);
+    void SetDirectNvda(bool direct);
+
+    // Gives the shortcuts, the key sending and the profile list the connections there are now.
+    void ApplySessions();
+
+    // Called from any thread when a profile connects, disconnects or changes.
+    void SetSessionsChangedCallback(std::function<void()> callback);
+    void SetReinstallHookCallback(std::function<void()> callback);
+
+    std::vector<ProfileStatus> GetProfileStatus() const;
+
+    // Ends the attempts that are under way, so that the threads waiting for them can end.
+    void CancelConnections();
+    void Shutdown();
 
 private:
     void HandleCommand(const std::string& line);
@@ -63,13 +80,27 @@ private:
 
     void AppendProfile(const ProfileConfig& p);
     void SaveConfig();
-    void ConnectSession(int index);
+    void NotifySessionsChanged();
+
+    // The caller holds m_operationMutex. A profile that connects by itself is tried again after a failure;
+    // alwaysRetry does that for the others too.
+    bool ConnectNewSession(const ProfileConfig& p);
+    bool ConnectSession(int index, bool alwaysRetry = false);
+    void ConnectSessions(const std::vector<int>& indices, bool alwaysRetry = false);
     void DisconnectSession(int index);
-    void RebuildShortcuts();
+    std::vector<int> FindSessions(const std::function<bool(const ProfileSession&)>& wanted) const;
 
     std::string m_configPath;
     ConfigFileData m_configData;
     std::vector<ProfileSession> m_sessions;
-    std::function<void()> m_disconnectCallback;
-    std::function<void()> m_reconnectCallback;
+    std::function<void()> m_sessionsChangedCallback;
+    std::function<void()> m_reinstallHookCallback;
+
+    // Held for as long as a connection is being made or closed, and for every change to the list itself.
+    std::mutex m_operationMutex;
+    // Held for a moment only, around every use of m_sessions and m_configData.
+    mutable std::mutex m_sessionsMutex;
+    std::atomic<bool> m_shuttingDown{false};
+    std::atomic<bool> m_reconnectAllPending{false};
+    BackgroundWorker m_worker;
 };

@@ -20,6 +20,13 @@ namespace Config {
     constexpr int HANDSHAKE_TIMEOUT_MS = 3000;
     constexpr int HANDSHAKE_RETRY_INTERVAL_MS = 30;
     constexpr int HANDSHAKE_MAX_ATTEMPTS = 100;
+
+    constexpr int CONNECT_TIMEOUT_MS = 10000;
+    constexpr int CONNECT_POLL_MS = 100;
+    constexpr int RECONNECT_DELAY_SECONDS = 5;
+    constexpr int KEEPALIVE_IDLE_SECONDS = 60;
+    constexpr int KEEPALIVE_INTERVAL_SECONDS = 2;
+    constexpr int KEEPALIVE_PROBES = 10;
     
     constexpr int RECEIVER_BUFFER_SIZE = 4096;
     constexpr int SENDER_SLEEP_MS = 1;
@@ -49,6 +56,8 @@ namespace Config {
     constexpr const char* MSG_TYPE_WAVE = "wave";
     constexpr const char* MSG_TYPE_SET_CLIPBOARD_TEXT = "set_clipboard_text";
     constexpr const char* MSG_TYPE_NVDA_NOT_CONNECTED = "nvda_not_connected";
+    constexpr const char* MSG_TYPE_ERROR = "error";
+    constexpr const char* SERVER_ERROR_WRONG_KEY = "incorrect_password";
     
     constexpr const char* ERROR_PREFIX = "Error: ";
     constexpr const char* ERROR_HOST_EMPTY = "Host cannot be empty. Please enter a valid hostname or IP address.";

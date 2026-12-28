@@ -1,6 +1,7 @@
 #include <jni.h>
 #include <android/log.h>
 #include <algorithm>
+#include <atomic>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -35,6 +36,8 @@ static ConfigFileData g_config;
 static std::string g_configPath;
 static std::mutex g_managersMutex;
 static std::mutex g_managerOperationsMutex;
+static std::mutex g_profileShortcutsMutex;
+static std::atomic<bool> g_started{false};
 
 static jclass    g_bridgeClass         = nullptr;
 static jmethodID g_onConnStateChanged  = nullptr;
@@ -108,10 +111,19 @@ static void PublishConnectionState(int profileIndex, bool connected) {
     if (!connected) NotifyForwardingChanged();
 }
 
-static void ApplyShortcutsFromConfig() {
-    KeyboardState::ClearShortcuts();
-    KeyboardState::ApplyGlobalShortcuts(g_config);
+// Ends the connection of a profile, or its attempts to get one. Called with g_managerOperationsMutex held.
+static void DisconnectProfile(int idx) {
+    std::unique_ptr<ConnectionManager> manager = TakeManager(idx);
+    if (!manager) return;
 
+    manager->Disconnect();
+    LOGI("Profile %d disconnected by request", idx);
+    PublishConnectionState(idx, false);
+}
+
+static void ApplyProfileShortcuts() {
+    std::lock_guard<std::mutex> lock(g_profileShortcutsMutex);
+    KeyboardState::ClearShortcuts();
     for (int i = 0; i < static_cast<int>(g_config.profiles.size()); i++) {
         if (!g_config.profiles[i].shortcut.empty())
             KeyboardState::SetToggleShortcutAt(i, g_config.profiles[i].shortcut);
@@ -202,7 +214,9 @@ NVDA_JNI(void, nativeInit)(
         AndroidClipboard::Initialize(env, g_bridgeClass);
     }
 
-    ApplyShortcutsFromConfig();
+    KeyboardState::ApplyGlobalShortcuts(g_config);
+    ApplyProfileShortcuts();
+    g_started = true;
 
     LOGI("nativeInit complete — %d profile(s) loaded", static_cast<int>(g_config.profiles.size()));
 }
@@ -210,11 +224,22 @@ NVDA_JNI(void, nativeInit)(
 NVDA_JNI(void, nativeShutdown)(
         JNIEnv* env, jobject) {
 
+    {
+        // An attempt to connect that is still running is ended here; it holds the other lock until then.
+        std::lock_guard<std::mutex> lock(g_managersMutex);
+        g_started = false;
+        for (const auto& manager : g_managers) {
+            if (manager) manager->Abort();
+        }
+    }
+
     std::lock_guard<std::mutex> operationLock(g_managerOperationsMutex);
+    AppState::SetConnectedProfiles({}, {});
     std::vector<std::unique_ptr<ConnectionManager>> retired;
     {
         std::lock_guard<std::mutex> lock(g_managersMutex);
         retired.swap(g_managers);
+        g_config = {};
     }
     retired.clear();
 
@@ -251,21 +276,23 @@ NVDA_JNI(jboolean, nativeConnect)(
     manager->ApplyProfileConfig(p);
     manager->SetProfileIndex(idx);
 
-    manager->SetDisconnectCallback([idx]() {
-        LOGI("Profile %d disconnected", idx);
-        PublishConnectionState(idx, false);
+    // The profile moves up when one before it is deleted, so its index is asked for each time.
+    ConnectionManager* current = manager.get();
+    manager->SetDisconnectCallback([current]() {
+        LOGI("Profile %d disconnected", current->GetProfileIndex());
+        PublishConnectionState(current->GetProfileIndex(), false);
     });
 
-    manager->SetReconnectCallback([idx]() {
-        LOGI("Profile %d reconnected", idx);
-        PublishConnectionState(idx, true);
+    manager->SetReconnectCallback([current]() {
+        LOGI("Profile %d reconnected", current->GetProfileIndex());
+        PublishConnectionState(current->GetProfileIndex(), true);
     });
 
     MessageSender::SetNetworkClient(idx, manager->GetClient());
 
-    ConnectionManager* current = manager.get();
     {
         std::lock_guard<std::mutex> lock(g_managersMutex);
+        if (!g_started) return JNI_FALSE;
         g_managers[idx] = std::move(manager);
     }
 
@@ -285,13 +312,7 @@ NVDA_JNI(void, nativeDisconnect)(
         jint profileIndex) {
 
     std::lock_guard<std::mutex> operationLock(g_managerOperationsMutex);
-    int idx = static_cast<int>(profileIndex);
-    std::unique_ptr<ConnectionManager> manager = TakeManager(idx);
-    if (!manager) return;
-
-    manager->Disconnect();
-    LOGI("Profile %d disconnected by request", idx);
-    PublishConnectionState(idx, false);
+    DisconnectProfile(static_cast<int>(profileIndex));
 }
 
 NVDA_JNI(jboolean, nativeIsConnected)(
@@ -371,13 +392,29 @@ NVDA_JNI(void, nativeDeleteProfile)(
         JNIEnv*, jobject,
         jint profileIndex) {
 
-    int idx = static_cast<int>(profileIndex);
-    UpdateConfig([idx] {
-        if (!IsValidProfileIdx(idx)) return false;
+    std::lock_guard<std::mutex> operationLock(g_managerOperationsMutex);
+    const int idx = static_cast<int>(profileIndex);
+    if (!IsValidProfileIdx(idx)) return;
+    DisconnectProfile(idx);
+    {
+        std::lock_guard<std::mutex> lock(g_managersMutex);
         g_config.profiles.erase(g_config.profiles.begin() + idx);
-        LOGI("Profile deleted — %d profile(s)", static_cast<int>(g_config.profiles.size()));
-        return true;
-    });
+        g_managers.erase(g_managers.begin() + idx);
+
+        // The profiles after it have moved up by one, and the last place is empty now.
+        const int count = static_cast<int>(g_managers.size());
+        for (int i = idx; i < count; i++) {
+            if (g_managers[i]) g_managers[i]->SetProfileIndex(i);
+            MessageSender::SetNetworkClient(i, g_managers[i] ? g_managers[i]->GetClient() : nullptr);
+        }
+        MessageSender::SetNetworkClient(count, nullptr);
+        AppState::ProfileRemoved(idx);
+
+        ApplyProfileShortcuts();
+        ConfigFile::Save(g_configPath, g_config);
+        LOGI("Profile deleted — %d profile(s)", count);
+    }
+    SyncConnectedProfiles();
 }
 
 NVDA_JNI(jint, nativeMergeConfig)(
@@ -453,6 +490,9 @@ NVDA_JNI(jboolean, nativeProcessModifiersAndShortcuts)(
         JNIEnv*, jobject,
         jint vkCode, jboolean pressed) {
 
+    // The accessibility service goes on after the app was exited; the keys are the phone's own then.
+    if (!g_started) return JNI_FALSE;
+
     uint32_t vk  = static_cast<uint32_t>(vkCode);
     bool     prs = static_cast<bool>(pressed);
 
@@ -474,7 +514,11 @@ NVDA_JNI(jboolean, nativeProcessModifiersAndShortcuts)(
     if (KeyboardState::CheckCycleShortcut(vk))
         return consume([] { AppState::CycleProfile(); });
 
-    const int toggleIdx = KeyboardState::CheckToggleShortcut(vk);
+    int toggleIdx;
+    {
+        std::lock_guard<std::mutex> lock(g_profileShortcutsMutex);
+        toggleIdx = KeyboardState::CheckToggleShortcut(vk);
+    }
     if (toggleIdx >= 0)
         return consume([toggleIdx] { AppState::SetActiveProfile(toggleIdx); });
 

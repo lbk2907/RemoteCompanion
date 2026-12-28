@@ -1,14 +1,17 @@
 {
     "schema_version": 1,
-    "debug_level": "info",
+    "debug_level": "warning",
     "background": false,
     "audio": true,
+    "speak_through": "automatic",
+    "direct_nvda_speech": false,
     "shortcuts": {
         "cycle": "ctrl+alt+f11",
-        "exit": "ctrl+alt+f12",
+        "forward_keys": "ctrl+alt+f12",
+        "clipboard": "ctrl+alt+f7",
+        "reconnect": "ctrl+alt+f8",
         "reinstall_hook": "ctrl+alt+f10",
-        "local": "ctrl+alt+f9",
-        "reconnect": "ctrl+alt+f8"
+        "exit": ""
     },
     "profiles": [
         {

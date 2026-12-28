@@ -59,8 +59,9 @@ void Speech::Speak(std::string_view text, bool interrupt) {
     env->DeleteLocalRef(jtext);
 }
 
-void Speech::SpeakSsml(std::string_view ssml, bool interrupt) {
-    Speech::Speak(ssml, interrupt);
+// The app speaks with a voice of its own. When the phone's screen reader speaks for it, stop() leaves that alone.
+bool Speech::UsesScreenReader() {
+    return false;
 }
 
 void Speech::Stop() {

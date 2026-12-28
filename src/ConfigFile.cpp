@@ -175,6 +175,8 @@ static ConfigFileData ParseConfigJson(const nlohmann::json& j) {
     ReadJson(j, "debug_level", data.debugLevel);
     ReadJson(j, "background",  data.background);
     ReadJson(j, "audio",       data.audio);
+    ReadJson(j, "speak_through",      data.speakThrough);
+    ReadJson(j, "direct_nvda_speech", data.directNvdaSpeech);
 
     if (j.contains("shortcuts") && j["shortcuts"].is_object()) {
         const auto& sc = j["shortcuts"];
@@ -239,46 +241,9 @@ ConfigFileData ConfigFile::LoadFromString(const std::string& jsonStr) {
 }
 
 bool ConfigFile::CreateDefault(const std::string& path) {
-    fs::path dir = fs::path(path).parent_path();
-    if (!dir.empty() && !fs::exists(dir)) {
-        std::error_code ec;
-        fs::create_directories(dir, ec);
-        if (ec) return false;
-    }
-
-    nlohmann::ordered_json profile = {
-        {"name",                 ""},
-        {"host",                 ""},
-        {"port",                 6837},
-        {"key",                  ""},
-        {"shortcut",             ""},
-        {"auto_connect",         true},
-        {"speech",               true},
-        {"mute_on_local_control", false},
-        {"forward_nvda_sounds",  true}
-    };
-
-    nlohmann::ordered_json j = {
-        {"schema_version", CURRENT_SCHEMA_VERSION},
-        {"debug_level",    "warning"},
-        {"background",     false},
-        {"audio",          true},
-        {"shortcuts", nlohmann::ordered_json({
-            {"cycle",          Config::DEFAULT_CYCLE_SHORTCUT},
-            {"exit",           ""},
-            {"reinstall_hook", ""},
-            {"reconnect",      ""},
-            {"clipboard",      ""},
-            {"forward_keys",   Config::DEFAULT_FORWARD_KEYS_SHORTCUT}
-        })},
-        {"profiles", nlohmann::ordered_json::array({profile})}
-    };
-
-    std::ofstream file(path);
-    if (!file.is_open()) return false;
-
-    file << j.dump(4) << std::endl;
-    return file.good();
+    ConfigFileData data;
+    data.profiles.emplace_back();
+    return Save(path, data);
 }
 
 bool ConfigFile::Save(const std::string& path, const ConfigFileData& data) {
@@ -288,16 +253,17 @@ bool ConfigFile::Save(const std::string& path, const ConfigFileData& data) {
     j["debug_level"] = data.debugLevel.value_or("warning");
     j["background"] = data.background.value_or(false);
     j["audio"] = data.audio.value_or(true);
-    {
-        nlohmann::ordered_json sc;
-        sc["cycle"] = data.cycleShortcut.value_or(Config::DEFAULT_CYCLE_SHORTCUT);
-        if (data.exitShortcut)           sc["exit"]           = *data.exitShortcut;
-        if (data.reinstallHookShortcut)  sc["reinstall_hook"] = *data.reinstallHookShortcut;
-        if (data.reconnectShortcut)      sc["reconnect"]      = *data.reconnectShortcut;
-        if (data.clipboardShortcut)      sc["clipboard"]      = *data.clipboardShortcut;
-        sc["forward_keys"] = data.forwardKeysShortcut.value_or(Config::DEFAULT_FORWARD_KEYS_SHORTCUT);
-        j["shortcuts"] = std::move(sc);
-    }
+    j["speak_through"] = data.speakThrough.value_or("automatic");
+    j["direct_nvda_speech"] = data.directNvdaSpeech.value_or(false);
+    // Every shortcut is written, the ones that aren't set too, so that the file shows all there are.
+    j["shortcuts"] = {
+        {"cycle",          data.cycleShortcut.value_or(Config::DEFAULT_CYCLE_SHORTCUT)},
+        {"forward_keys",   data.forwardKeysShortcut.value_or(Config::DEFAULT_FORWARD_KEYS_SHORTCUT)},
+        {"clipboard",      data.clipboardShortcut.value_or("")},
+        {"reconnect",      data.reconnectShortcut.value_or("")},
+        {"reinstall_hook", data.reinstallHookShortcut.value_or("")},
+        {"exit",           data.exitShortcut.value_or("")}
+    };
 
     auto profilesArr = nlohmann::ordered_json::array();
     for (const auto& p : data.profiles) {

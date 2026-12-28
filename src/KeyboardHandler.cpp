@@ -7,6 +7,25 @@ void KeyboardHandler::Reinstall() {
     Install();
 }
 
+void KeyboardHandler::NotifySessionsChanged() {
+    m_sessionsChanged = true;
+    WakeMessageLoop();
+}
+
+void KeyboardHandler::RequestReinstall() {
+    m_reinstallRequested = true;
+    WakeMessageLoop();
+}
+
+void KeyboardHandler::RunPendingRequests() {
+    if (m_reinstallRequested.exchange(false)) Reinstall();
+    if (m_sessionsChanged.exchange(false) && m_sessionsChangedCallback) m_sessionsChangedCallback();
+}
+
+void KeyboardHandler::SetSessionsChangedCallback(std::function<void()> callback) {
+    m_sessionsChangedCallback = std::move(callback);
+}
+
 void KeyboardHandler::SetReconnectCallback(std::function<void()> callback) {
     m_reconnectCallback = std::move(callback);
 }

@@ -10,6 +10,8 @@
 
 extern DWORD g_mainThreadId;
 
+static constexpr DWORD MESSAGE_WAIT_MS = 200;
+
 HHOOK KeyboardHook::s_hook = nullptr;
 KeyboardHook* KeyboardHook::s_instance = nullptr;
 
@@ -19,8 +21,7 @@ void KeyboardHook::OnExit() {
 }
 
 void KeyboardHook::OnReinstallHook() {
-    if (g_mainThreadId != 0)
-        PostThreadMessage(g_mainThreadId, WM_REINSTALL_HOOK, 0, 0);
+    RequestReinstall();
 }
 
 void KeyboardHook::OnClipboardShortcut() {
@@ -29,8 +30,7 @@ void KeyboardHook::OnClipboardShortcut() {
         Speech::Speak("Clipboard is empty", false);
         return;
     }
-    MessageSender::SendClipboardText(text);
-    Speech::Speak("Clipboard sent", false);
+    Speech::Speak(MessageSender::SendClipboardText(text) ? "Clipboard sent" : "Not connected", false);
 }
 
 LRESULT KeyboardHook::ProcessKeyEvent(WPARAM wParam, DWORD vkCode, WORD scanCode, bool isExtended) {
@@ -105,40 +105,28 @@ void KeyboardHook::Reinstall() {
     }
 }
 
-void KeyboardHook::NotifyConnectionLost() {
+void KeyboardHook::WakeMessageLoop() {
+    // The request itself is a flag, because a thread message is lost while the tray menu is open.
     if (g_mainThreadId != 0)
-        PostThreadMessage(g_mainThreadId, WM_CONNECTION_LOST, 0, 0);
+        PostThreadMessage(g_mainThreadId, WM_NULL, 0, 0);
 }
 
 void KeyboardHook::RunMessageLoop() {
-    MSG msg;
     DEBUG_INFO("HOOK", "Starting message loop");
 
     while (!g_shutdown) {
-        BOOL hasMessage = PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE);
-        if (hasMessage) {
+        RunPendingRequests();
+        MsgWaitForMultipleObjectsEx(0, nullptr, MESSAGE_WAIT_MS, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+
+        MSG msg;
+        while (!g_shutdown && PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) {
             if (msg.message == WM_QUIT) {
                 DEBUG_INFO("HOOK", "Received WM_QUIT");
+                g_shutdown = true;
                 break;
-            }
-            if (msg.message == WM_CONNECTION_LOST) {
-                DEBUG_INFO("HOOK", "Received WM_CONNECTION_LOST, breaking loop");
-                break;
-            }
-            if (msg.message == WM_REINSTALL_HOOK) {
-                DEBUG_INFO("HOOK", "Received WM_REINSTALL_HOOK");
-                Reinstall();
-                continue;
-            }
-            if (msg.message == WM_RECONNECT_ALL) {
-                DEBUG_INFO("HOOK", "Received WM_RECONNECT_ALL");
-                if (m_reconnectCallback) m_reconnectCallback();
-                continue;
             }
             TranslateMessage(&msg);
             DispatchMessage(&msg);
-        } else {
-            Sleep(1);
         }
     }
     DEBUG_INFO("HOOK", "Message loop ended");

@@ -31,6 +31,8 @@ struct ConfigFileData {
     std::optional<std::string> debugLevel;
     std::optional<bool> background;
     std::optional<bool> audio;
+    std::optional<std::string> speakThrough;
+    std::optional<bool> directNvdaSpeech;
     std::optional<std::string> cycleShortcut;
     std::optional<std::string> exitShortcut;
     std::optional<std::string> reinstallHookShortcut;

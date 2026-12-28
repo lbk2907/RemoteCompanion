@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <iostream>
 #include <locale>
 #include <cstdlib>
@@ -37,7 +38,6 @@ BOOL WINAPI consoleHandler(DWORD signal) {
         g_shutdown = true;
         if (g_mainThreadId != 0) {
             PostThreadMessage(g_mainThreadId, WM_QUIT, 0, 0);
-            PostThreadMessage(g_mainThreadId, WM_CONNECTION_LOST, 0, 0);
         }
         return TRUE;
     }
@@ -311,8 +311,8 @@ static void printHelpAddProfile(const char* prog) {
     std::cout << "      --no-auto-connect     Disable auto-connect\n";
     std::cout << "      --speech              Forward speech (default)\n";
     std::cout << "      --no-speech           Disable speech forwarding\n";
-    std::cout << "      --mute                Mute when not active\n";
-    std::cout << "      --no-mute             Don't mute when not active (default)\n";
+    std::cout << "      --mute                Mute while your keys are not sent to it\n";
+    std::cout << "      --no-mute             Don't mute (default)\n";
     std::cout << "      --sounds              Forward NVDA sounds (default)\n";
     std::cout << "      --no-sounds           Disable sound forwarding\n";
 }
@@ -507,6 +507,12 @@ int main(int argc, char* argv[]) {
     Audio::SetEnabled(args.audioEnabled);
 
     Speech::SetEnabled(args.speechEnabled);
+    Speech::SetDirectNvda(cfg.directNvdaSpeech.value_or(false));
+    if (cfg.speakThrough && !Speech::SetReader(*cfg.speakThrough)) {
+        std::cerr << "Warning: Unknown speak_through '" << *cfg.speakThrough << "', using automatic. It can be:";
+        for (const auto& reader : Speech::Readers()) std::cerr << " " << reader.id;
+        std::cerr << std::endl;
+    }
     if (args.speechEnabled) {
         if (!Speech::Initialize()) {
             DEBUG_WARN("MAIN", "Failed to initialize speech system - continuing without speech");
@@ -536,26 +542,55 @@ int main(int argc, char* argv[]) {
     auto keyboard = std::make_unique<LinuxKeyboardGrab>();
 #endif
 
-    cmdHandler.SetDisconnectCallback([&keyboard]() {
-        DEBUG_INFO("MAIN", "Connection lost callback triggered");
-        keyboard->NotifyConnectionLost();
-    });
-
-    cmdHandler.SetReconnectCallback([&cmdHandler]() {
-        DEBUG_INFO("MAIN", "Auto-reconnect succeeded");
-#ifdef _WIN32
-        std::string tooltip = std::string(Config::APP_NAME) + " - " +
-                              std::to_string(cmdHandler.CountConnectedSessions()) + "/" +
-                              std::to_string(cmdHandler.GetSessionCount()) + " connected";
-        TrayIcon::SetTooltip(tooltip);
-#endif
-    });
+    cmdHandler.SetSessionsChangedCallback([&keyboard]() { keyboard->NotifySessionsChanged(); });
+    cmdHandler.SetReinstallHookCallback([&keyboard]() { keyboard->RequestReinstall(); });
 
     keyboard->SetReconnectCallback([&cmdHandler]() {
         DEBUG_INFO("MAIN", "Reconnect all shortcut triggered");
         cmdHandler.ReconnectAll();
     });
 
+#ifdef _WIN32
+    const bool isTrayMode = (GetConsoleWindow() == nullptr);
+    if (isTrayMode) {
+        if (!TrayIcon::Create()) {
+            DEBUG_ERROR("MAIN", "Failed to create tray icon");
+            Speech::Cleanup();
+            return 1;
+        }
+        TrayIcon::SetProfileProvider([&cmdHandler]() {
+            std::vector<TrayProfile> profiles;
+            for (const auto& s : cmdHandler.GetProfileStatus())
+                profiles.push_back({s.name, s.connected});
+            return profiles;
+        });
+        TrayIcon::SetProfileToggleCallback([&cmdHandler](int index) { cmdHandler.ToggleProfile(index); });
+        TrayIcon::SetReconnectAllCallback([&cmdHandler]() { cmdHandler.ReconnectAll(); });
+        TrayIcon::SetReinstallHookCallback([&keyboard]() { keyboard->RequestReinstall(); });
+        TrayIcon::SetSpeechProvider([]() {
+            TraySpeech speech;
+            for (const auto& reader : Speech::Readers()) speech.readers.push_back({reader.id, reader.name});
+            speech.chosenId = Speech::GetReader();
+            speech.directNvda = Speech::IsDirectNvda();
+            return speech;
+        });
+        TrayIcon::SetReaderCallback([&cmdHandler](const std::string& id) { cmdHandler.SetSpeechReader(id); });
+        TrayIcon::SetDirectNvdaCallback([&cmdHandler](bool direct) { cmdHandler.SetDirectNvda(direct); });
+    }
+#endif
+
+    keyboard->SetSessionsChangedCallback([&cmdHandler]() {
+        cmdHandler.ApplySessions();
+#ifdef _WIN32
+        const auto status = cmdHandler.GetProfileStatus();
+        const auto connected = std::count_if(status.begin(), status.end(),
+                                             [](const ProfileStatus& s) { return s.connected; });
+        TrayIcon::SetTooltip(std::string(Config::APP_NAME) + " - " + std::to_string(connected) + "/" +
+                             std::to_string(status.size()) + " connected");
+#endif
+    });
+
+    int exitCode = 0;
     if (args.hasConnectionParams) {
         ProfileConfig p;
         p.host = args.host;
@@ -563,103 +598,36 @@ int main(int argc, char* argv[]) {
         p.key = args.key;
         p.shortcut = args.shortcut;
         p.speech = args.speechEnabled;
-        if (!cmdHandler.ConnectFromParams(p)) {
-            return 1;
-        }
+        if (!cmdHandler.ConnectFromParams(p)) exitCode = 1;
     } else if (cfg.profiles.empty()) {
-        if (!cmdHandler.ConnectInteractive()) {
-            return 1;
-        }
+        if (!cmdHandler.ConnectInteractive()) exitCode = 1;
     } else {
-        int connected = cmdHandler.ConnectAutoProfiles();
-        std::cout << connected << " of " << cfg.profiles.size() << " profile(s) connected" << std::endl;
+        cmdHandler.ConnectAutoProfiles();
     }
-
-    std::cout << "Type 'help' for interactive commands." << std::endl;
-
-#ifdef _WIN32
-    bool isTrayMode = (GetConsoleWindow() == nullptr);
-
-    auto updateTrayTooltip = [&cmdHandler]() {
-        std::string tooltip = std::string(Config::APP_NAME) + " - " +
-                              std::to_string(cmdHandler.CountConnectedSessions()) + "/" +
-                              std::to_string(cmdHandler.GetSessionCount()) + " connected";
-        TrayIcon::SetTooltip(tooltip);
-    };
-
-    if (isTrayMode) {
-        if (!TrayIcon::Create()) {
-            DEBUG_ERROR("MAIN", "Failed to create tray icon");
-            return 1;
-        }
-        TrayIcon::SetProfileProvider([&cmdHandler]() {
-            std::vector<TrayProfile> profiles;
-            for (const auto& s : cmdHandler.GetSessions())
-                profiles.push_back({s.config.name, s.connection && s.connection->IsConnected()});
-            return profiles;
-        });
-        TrayIcon::SetProfileToggleCallback([&cmdHandler, &updateTrayTooltip](int index) {
-            cmdHandler.ToggleProfile(index);
-            updateTrayTooltip();
-        });
-        TrayIcon::SetReconnectAllCallback([&cmdHandler, &updateTrayTooltip]() {
-            cmdHandler.ReconnectAll();
-            updateTrayTooltip();
-        });
-        updateTrayTooltip();
-    }
-#endif
 
     std::thread cmdThread;
-#ifdef _WIN32
-    if (!isTrayMode)
-#endif
-    cmdThread = std::thread([&cmdHandler]() { cmdHandler.RunCommandLoop(); });
-
-    while (!g_shutdown) {
-        cmdHandler.UpdateNetworkClients();
-
-        if (!keyboard->Install()) {
-            DEBUG_ERROR("MAIN", "Failed to install keyboard handler");
-#ifdef _WIN32
-            if (isTrayMode) TrayIcon::Destroy();
-#endif
-            g_shutdown = true;
-            break;
-        }
+    if (exitCode == 0 && !g_shutdown) {
+        std::cout << "Type 'help' for interactive commands." << std::endl;
 
 #ifdef _WIN32
-        if (isTrayMode)
-            TrayIcon::RunMessageLoop();
-        else
+        if (!isTrayMode)
 #endif
+        cmdThread = std::thread([&cmdHandler]() { cmdHandler.RunCommandLoop(); });
+
+        keyboard->NotifySessionsChanged();
+        if (keyboard->Install()) {
             keyboard->RunMessageLoop();
-
-        keyboard->Uninstall();
-
-        if (g_shutdown) break;
-
-#ifdef _WIN32
-        if (isTrayMode)
-            TrayIcon::SetTooltip(std::string(Config::APP_NAME) + " - Reconnecting...");
-#endif
-
-        DEBUG_INFO("MAIN", "Checking connections...");
-        std::this_thread::sleep_for(std::chrono::seconds(2));
-
-        cmdHandler.ReconnectAll();
-
-        if (cmdHandler.CountConnectedSessions() == 0 && !g_shutdown) {
-            DEBUG_INFO("MAIN", "No connections active. Retrying in 5 seconds...");
-            std::this_thread::sleep_for(std::chrono::seconds(5));
+            keyboard->Uninstall();
+        } else {
+            DEBUG_ERROR("MAIN", "Failed to install keyboard handler");
+            exitCode = 1;
         }
-
-#ifdef _WIN32
-        if (isTrayMode) updateTrayTooltip();
-#endif
     }
 
+    g_shutdown = true;
+    cmdHandler.CancelConnections();
     if (cmdThread.joinable()) cmdThread.join();
+    cmdHandler.Shutdown();
 
 #ifdef _WIN32
     if (isTrayMode) TrayIcon::Destroy();
@@ -670,5 +638,5 @@ int main(int argc, char* argv[]) {
     DEBUG_VERBOSE("MAIN", "Speech system cleanup completed");
 
     DEBUG_INFO("MAIN", "Application shutdown completed successfully");
-    return 0;
+    return exitCode;
 }

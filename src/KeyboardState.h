@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <mutex>
 #include <vector>
 #include <string>
 #include "ConfigFile.h"
@@ -119,6 +120,7 @@ private:
     static bool g_altPressed;
     static bool g_shiftPressed;
     static std::vector<PressedKey> g_pressedKeyDetails;
+    static std::mutex g_pressedKeysMutex;
 
     static std::vector<ShortcutConfig> g_shortcuts;
     static ShortcutConfig g_cycleShortcut;
@@ -162,8 +164,8 @@ public:
 
     static void TrackKeyPress(NativeKeyType vkCode, NativeScanType scanCode, bool extended);
     static bool TrackKeyRelease(NativeKeyType vkCode);
-    static const std::vector<PressedKey>& GetAllPressedKeys();
-    static void ClearPressedKeys();
+    // Returns the keys that are down and forgets them.
+    static std::vector<PressedKey> TakePressedKeys();
 
     static void ClearShortcuts();
     static ShortcutConfig ParseShortcutString(const std::string& shortcut);

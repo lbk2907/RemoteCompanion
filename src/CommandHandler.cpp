@@ -4,6 +4,7 @@
 #include "Input.h"
 #include "Clipboard.h"
 #include "MessageSender.h"
+#include "Speech.h"
 #include "KeyboardState.h"
 #include "AppState.h"
 #include <iostream>
@@ -11,7 +12,6 @@
 #include <algorithm>
 #include <unordered_map>
 #ifdef _WIN32
-#include "KeyboardHook.h"
 #include <windows.h>
 extern DWORD g_mainThreadId;
 #endif
@@ -56,6 +56,11 @@ namespace {
             std::cout << "Port: " << result << "\n\n";
             return true;
         }
+    }
+
+    // Several threads report at the same time, so every line is written in one piece.
+    void PrintLine(const std::string& line) {
+        std::cout << line + "\n" << std::flush;
     }
 
     std::optional<ConnectionParams> PromptForConnectionParams() {
@@ -103,201 +108,229 @@ CommandHandler::CommandHandler(std::string configPath, ConfigFileData configData
     }
 }
 
-void CommandHandler::SetDisconnectCallback(std::function<void()> callback) {
-    m_disconnectCallback = std::move(callback);
+CommandHandler::~CommandHandler() {
+    Shutdown();
 }
 
-void CommandHandler::SetReconnectCallback(std::function<void()> callback) {
-    m_reconnectCallback = std::move(callback);
+void CommandHandler::SetSessionsChangedCallback(std::function<void()> callback) {
+    m_sessionsChangedCallback = std::move(callback);
 }
 
-int CommandHandler::ConnectAutoProfiles() {
-    int connected = 0;
+void CommandHandler::SetReinstallHookCallback(std::function<void()> callback) {
+    m_reinstallHookCallback = std::move(callback);
+}
+
+void CommandHandler::NotifySessionsChanged() {
+    if (m_sessionsChangedCallback) m_sessionsChangedCallback();
+}
+
+void CommandHandler::CancelConnections() {
+    std::lock_guard<std::mutex> lock(m_sessionsMutex);
+    m_shuttingDown = true;
+    for (auto& session : m_sessions) {
+        if (session.connection) session.connection->Abort();
+    }
+}
+
+void CommandHandler::Shutdown() {
+    CancelConnections();
+    m_worker.Stop();
+
+    std::vector<ProfileSession> sessions;
+    {
+        std::lock_guard<std::mutex> lock(m_sessionsMutex);
+        sessions.swap(m_sessions);
+    }
+}
+
+std::vector<int> CommandHandler::FindSessions(const std::function<bool(const ProfileSession&)>& wanted) const {
+    std::lock_guard<std::mutex> lock(m_sessionsMutex);
+    std::vector<int> indices;
     for (int i = 0; i < Config::isize(m_sessions); i++) {
-        if (m_sessions[i].config.autoConnect &&
-            !m_sessions[i].config.host.empty() &&
-            !m_sessions[i].config.key.empty()) {
-            ConnectSession(i);
-            if (m_sessions[i].connection && m_sessions[i].connection->IsConnected()) {
-                connected++;
-            }
-        }
+        if (wanted(m_sessions[i])) indices.push_back(i);
     }
-    RebuildShortcuts();
-    return connected;
+    return indices;
 }
 
-int CommandHandler::CountConnectedSessions() const {
-    int count = 0;
+std::vector<ProfileStatus> CommandHandler::GetProfileStatus() const {
+    std::lock_guard<std::mutex> lock(m_sessionsMutex);
+    std::vector<ProfileStatus> status;
     for (const auto& s : m_sessions) {
-        if (s.connection && s.connection->IsConnected()) count++;
+        status.push_back({s.config.name, s.connection && s.connection->IsConnected()});
     }
-    return count;
+    return status;
 }
 
-bool CommandHandler::HasAnyConnected() const {
-    return CountConnectedSessions() > 0;
+void CommandHandler::ConnectAutoProfiles() {
+    m_worker.Post([this] {
+        std::lock_guard<std::mutex> operation(m_operationMutex);
+        ConnectSessions(FindSessions([](const ProfileSession& s) { return s.config.autoConnect; }));
+        if (m_shuttingDown) return;
+
+        const auto status = GetProfileStatus();
+        const auto connected = std::count_if(status.begin(), status.end(),
+                                             [](const ProfileStatus& s) { return s.connected; });
+        PrintLine(std::to_string(connected) + " of " + std::to_string(status.size()) + " profile(s) connected");
+    });
 }
 
-bool CommandHandler::HasDisconnectedSessions() const {
-    for (const auto& s : m_sessions) {
-        if (s.connection && !s.connection->IsConnected()) return true;
+bool CommandHandler::ConnectNewSession(const ProfileConfig& p) {
+    int index;
+    {
+        std::lock_guard<std::mutex> lock(m_sessionsMutex);
+        index = Config::isize(m_sessions);
+        m_sessions.push_back({p, nullptr, true});
     }
-    return false;
+    return ConnectSession(index);
 }
 
 bool CommandHandler::ConnectFromParams(const ProfileConfig& p) {
-    auto cm = std::make_unique<ConnectionManager>();
-    cm->ApplyProfileConfig(p);
-    if (m_disconnectCallback) cm->SetDisconnectCallback(m_disconnectCallback);
-    if (m_reconnectCallback) cm->SetReconnectCallback(m_reconnectCallback);
-
-    std::cout << "Connecting to " << p.host << ":" << p.port << "..." << std::endl;
-    if (!cm->EstablishConnection(p.host, p.port, p.key, p.shortcut)) {
-        return false;
-    }
-
-    if (!p.shortcut.empty()) {
-        KeyboardState::SetToggleShortcutAt(0, p.shortcut);
-    }
-    MessageSender::SetNetworkClient(0, cm->GetClient());
-
-    ProfileSession session;
-    session.config = p;
-    session.connection = std::move(cm);
-    session.shortcutIndex = 0;
-    session.unsaved = true;
-    m_sessions.push_back(std::move(session));
-    std::cout << "Connected" << std::endl;
-    return true;
+    std::lock_guard<std::mutex> operation(m_operationMutex);
+    ProfileConfig profile = p;
+    if (profile.name.empty()) profile.name = profile.host;
+    return ConnectNewSession(profile);
 }
 
 bool CommandHandler::ConnectInteractive() {
-    auto paramsOpt = PromptForConnectionParams();
-    if (!paramsOpt) return false;
+    auto params = PromptForConnectionParams();
+    if (!params) return false;
 
-    auto cm = std::make_unique<ConnectionManager>();
-    cm->SetSpeechEnabled(true);
-    if (m_disconnectCallback) cm->SetDisconnectCallback(m_disconnectCallback);
-    if (m_reconnectCallback) cm->SetReconnectCallback(m_reconnectCallback);
+    ProfileConfig p;
+    p.name     = "interactive";
+    p.host     = params->host;
+    p.port     = params->port;
+    p.key      = params->key;
+    p.shortcut = params->shortcut;
 
-    if (!cm->EstablishConnection(paramsOpt->host, paramsOpt->port, paramsOpt->key, paramsOpt->shortcut)) {
+    std::lock_guard<std::mutex> operation(m_operationMutex);
+    return ConnectNewSession(p);
+}
+
+bool CommandHandler::ConnectSession(int index, bool alwaysRetry) {
+    ProfileConfig p;
+    bool keepTrying;
+    std::shared_ptr<ConnectionManager> previous;
+    {
+        std::lock_guard<std::mutex> lock(m_sessionsMutex);
+        if (!IsValidSessionIndex(index)) return false;
+        auto& session = m_sessions[index];
+        if (session.connection && session.connection->IsConnected()) return true;
+        p = session.config;
+        keepTrying = alwaysRetry || (p.autoConnect && !session.unsaved);
+        previous = std::move(session.connection);
+    }
+    previous.reset();
+
+    if (p.host.empty() || p.key.empty()) {
+        PrintLine("Profile '" + p.name + "' has no host or key configured");
         return false;
     }
 
-    if (!paramsOpt->shortcut.empty()) {
-        KeyboardState::SetToggleShortcutAt(0, paramsOpt->shortcut);
-    }
-    MessageSender::SetNetworkClient(0, cm->GetClient());
+    PrintLine("Connecting to " + p.name + " (" + p.host + ":" + std::to_string(p.port) + ")...");
 
-    ProfileSession session;
-    session.config.name     = "interactive";
-    session.config.host     = paramsOpt->host;
-    session.config.port     = paramsOpt->port;
-    session.config.key      = paramsOpt->key;
-    session.config.shortcut = paramsOpt->shortcut;
-    session.connection = std::move(cm);
-    session.shortcutIndex = 0;
-    session.unsaved = true;
-    m_sessions.push_back(std::move(session));
-    return true;
+    auto connection = std::make_shared<ConnectionManager>();
+    connection->ApplyProfileConfig(p);
+    connection->SetProfileIndex(index);
+    connection->SetDisconnectCallback([this] { NotifySessionsChanged(); });
+    connection->SetReconnectCallback([this] { NotifySessionsChanged(); });
+    {
+        std::lock_guard<std::mutex> lock(m_sessionsMutex);
+        if (m_shuttingDown) return false;
+        m_sessions[index].connection = connection;
+    }
+
+    const bool connected = connection->EstablishConnection(p.host, p.port, p.key, p.shortcut, keepTrying);
+    if (connected) {
+        PrintLine("Connected to " + p.name);
+    } else if (!m_shuttingDown) {
+        const bool retrying = keepTrying && connection->IsRetrying();
+        PrintLine("Failed to connect to " + p.name + ": " + connection->LastError() +
+                  (retrying ? ". Trying again in the background." : ""));
+        if (!retrying) {
+            std::lock_guard<std::mutex> lock(m_sessionsMutex);
+            m_sessions[index].connection.reset();
+        }
+    }
+    NotifySessionsChanged();
+    return connected;
 }
 
-void CommandHandler::ConnectSession(int index) {
-    if (!IsValidSessionIndex(index)) return;
-    auto& session = m_sessions[index];
-
-    if (session.connection && session.connection->IsConnected()) {
-        return;
+void CommandHandler::ConnectSessions(const std::vector<int>& indices, bool alwaysRetry) {
+    // All at the same time: one server that does not answer must not keep the others waiting.
+    std::vector<std::thread> attempts;
+    for (int index : indices) {
+        attempts.emplace_back([this, index, alwaysRetry] { ConnectSession(index, alwaysRetry); });
     }
-
-    const auto& p = session.config;
-    if (p.host.empty() || p.key.empty()) {
-        std::cout << "Profile '" << p.name << "' has no host or key configured" << std::endl;
-        return;
-    }
-
-    std::cout << "Connecting to " << p.name << " (" << p.host << ":" << p.port << ")..." << std::endl;
-
-    session.connection = std::make_unique<ConnectionManager>();
-    session.connection->ApplyProfileConfig(p);
-    if (m_disconnectCallback) {
-        session.connection->SetDisconnectCallback(m_disconnectCallback);
-    }
-    if (m_reconnectCallback) {
-        session.connection->SetReconnectCallback(m_reconnectCallback);
-    }
-
-    if (session.connection->EstablishConnection(p.host, p.port, p.key, p.shortcut)) {
-        std::cout << "Connected to " << p.name << std::endl;
-    } else {
-        std::cerr << "Failed to connect to " << p.name << std::endl;
-        session.connection.reset();
-    }
+    for (auto& attempt : attempts) attempt.join();
 }
 
 void CommandHandler::DisconnectSession(int index) {
-    if (!IsValidSessionIndex(index)) return;
-    auto& session = m_sessions[index];
-    if (session.connection) {
-        std::cout << "Disconnecting " << session.config.name << "..." << std::endl;
-        session.connection->SetDisconnectCallback(nullptr);
-        session.connection.reset();
-        std::cout << "Disconnected " << session.config.name << std::endl;
+    std::shared_ptr<ConnectionManager> connection;
+    std::string name;
+    {
+        std::lock_guard<std::mutex> lock(m_sessionsMutex);
+        if (!IsValidSessionIndex(index)) return;
+        connection = std::move(m_sessions[index].connection);
+        name = m_sessions[index].config.name;
     }
+    if (!connection) return;
+
+    PrintLine("Disconnecting " + name + "...");
+    connection.reset();
+    PrintLine("Disconnected " + name);
+    NotifySessionsChanged();
 }
 
-void CommandHandler::RebuildShortcuts() {
+void CommandHandler::ApplySessions() {
+    std::lock_guard<std::mutex> lock(m_sessionsMutex);
     KeyboardState::ClearShortcuts();
-    int shortcutIdx = 0;
     std::vector<int> connectedIndices;
     std::vector<std::string> connectedNames;
 
+    // A profile keeps its own number whichever others are connected, so that a lost connection
+    // can never turn the keys towards another computer.
     for (int i = 0; i < Config::isize(m_sessions); i++) {
         auto& session = m_sessions[i];
-        if (session.connection && session.connection->IsConnected()) {
-            if (!session.config.shortcut.empty()) {
-                KeyboardState::SetToggleShortcutAt(shortcutIdx, session.config.shortcut);
-            }
-            MessageSender::SetNetworkClient(shortcutIdx, session.connection->GetClient());
-            session.connection->SetProfileIndex(shortcutIdx);
-            session.shortcutIndex = shortcutIdx;
-            connectedIndices.push_back(shortcutIdx);
-            connectedNames.push_back(session.config.name);
-            shortcutIdx++;
-        } else {
-            session.shortcutIndex = -1;
+        if (!session.connection || !session.connection->IsConnected()) continue;
+
+        if (!session.config.shortcut.empty()) {
+            KeyboardState::SetToggleShortcutAt(i, session.config.shortcut);
         }
+        MessageSender::SetNetworkClient(i, session.connection->GetClient());
+        connectedIndices.push_back(i);
+        connectedNames.push_back(session.config.name);
     }
 
     AppState::SetConnectedProfiles(connectedIndices, connectedNames);
 }
 
-void CommandHandler::UpdateNetworkClients() {
-    for (auto& session : m_sessions) {
-        if (session.shortcutIndex >= 0 && session.connection) {
-            MessageSender::SetNetworkClient(session.shortcutIndex, session.connection->GetClient());
-        }
-    }
-}
-
 void CommandHandler::ToggleProfile(int index) {
-    if (!IsValidSessionIndex(index)) return;
-    auto& session = m_sessions[index];
-    if (session.connection && session.connection->IsConnected()) {
-        DisconnectSession(index);
-    } else {
-        ConnectSession(index);
-    }
-    RebuildShortcuts();
+    m_worker.Post([this, index] {
+        std::lock_guard<std::mutex> operation(m_operationMutex);
+        const auto status = GetProfileStatus();
+        if (index < 0 || index >= Config::isize(status)) return;
+        if (status[index].connected) {
+            DisconnectSession(index);
+        } else {
+            ConnectSession(index);
+        }
+    });
 }
 
 void CommandHandler::ReconnectAll() {
-    for (int i = 0; i < Config::isize(m_sessions); i++) {
-        DisconnectSession(i);
-        ConnectSession(i);
-    }
-    RebuildShortcuts();
+    if (m_reconnectAllPending.exchange(true)) return;
+    m_worker.Post([this] {
+        {
+            std::lock_guard<std::mutex> operation(m_operationMutex);
+            // Profiles that are connected by hand stay as they are until the user connects them.
+            const auto indices = FindSessions([](const ProfileSession& s) {
+                return s.connection || (s.config.autoConnect && !s.unsaved);
+            });
+            for (int index : indices) DisconnectSession(index);
+            ConnectSessions(indices, true);
+        }
+        m_reconnectAllPending = false;
+    });
 }
 
 void CommandHandler::RunCommandLoop() {
@@ -366,23 +399,29 @@ void CommandHandler::HandleCommand(const std::string& line) {
 }
 
 void CommandHandler::CmdStatus() {
-    int connected = CountConnectedSessions(), total = Config::isize(m_sessions);
-    std::cout << "Profiles: " << total << " total, " << connected << " connected" << std::endl;
+    std::lock_guard<std::mutex> lock(m_sessionsMutex);
+    const auto connected = std::count_if(m_sessions.begin(), m_sessions.end(), [](const ProfileSession& s) {
+        return s.connection && s.connection->IsConnected();
+    });
+    std::cout << "Profiles: " << m_sessions.size() << " total, " << connected << " connected" << std::endl;
     if (!m_configPath.empty()) {
         std::cout << "Config: " << m_configPath << std::endl;
     }
-    for (int i = 0; i < total; i++) {
+    for (int i = 0; i < Config::isize(m_sessions); i++) {
         const auto& s = m_sessions[i];
-        bool isConnected = s.connection && s.connection->IsConnected();
+        const char* state = "DISCONNECTED";
+        if (s.connection && s.connection->IsConnected()) state = "CONNECTED";
+        else if (s.connection && s.connection->IsRetrying()) state = "RECONNECTING";
         std::cout << "  [" << i << "] " << s.config.name
                   << " - " << s.config.host << ":" << s.config.port
-                  << " - " << (isConnected ? "CONNECTED" : "DISCONNECTED")
+                  << " - " << state
                   << (s.config.autoConnect ? "" : " (manual)")
                   << std::endl;
     }
 }
 
 void CommandHandler::CmdList() {
+    std::lock_guard<std::mutex> lock(m_sessionsMutex);
     if (m_sessions.empty()) {
         std::cout << "No profiles configured" << std::endl;
         return;
@@ -392,7 +431,7 @@ void CommandHandler::CmdList() {
         std::cout << "  [" << i << "] " << p.name
                   << " | " << p.host << ":" << p.port
                   << " | key=" << p.key
-                  << " | shortcut=" << (p.shortcut.empty() ? "ctrl+win+f11" : p.shortcut)
+                  << " | shortcut=" << (p.shortcut.empty() ? "none" : p.shortcut)
                   << " | auto_connect=" << (p.autoConnect ? "yes" : "no")
                   << " | speech=" << (p.speech ? "yes" : "no")
                   << " | mute_on_local_control=" << (p.muteOnLocalControl ? "yes" : "no")
@@ -402,13 +441,11 @@ void CommandHandler::CmdList() {
 }
 
 void CommandHandler::CmdConnect(const std::string& args) {
+    std::lock_guard<std::mutex> operation(m_operationMutex);
     if (args.empty()) {
-        for (int i = 0; i < Config::isize(m_sessions); i++) {
-            if (!(m_sessions[i].connection && m_sessions[i].connection->IsConnected())) {
-                ConnectSession(i);
-            }
-        }
-        RebuildShortcuts();
+        ConnectSessions(FindSessions([](const ProfileSession& s) {
+            return !s.connection || !s.connection->IsConnected();
+        }));
         return;
     }
     int idx = FindProfileIndex(args);
@@ -417,7 +454,6 @@ void CommandHandler::CmdConnect(const std::string& args) {
         return;
     }
     ConnectSession(idx);
-    RebuildShortcuts();
 }
 
 void CommandHandler::CmdDisconnect(const std::string& args) {
@@ -425,13 +461,13 @@ void CommandHandler::CmdDisconnect(const std::string& args) {
         std::cout << "Usage: disconnect <name or index>" << std::endl;
         return;
     }
+    std::lock_guard<std::mutex> operation(m_operationMutex);
     int idx = FindProfileIndex(args);
     if (idx < 0) {
         std::cout << "Profile not found: " << args << std::endl;
         return;
     }
     DisconnectSession(idx);
-    RebuildShortcuts();
 }
 
 static bool PromptLineImpl(const std::string& prompt, std::string& out, const std::string& defaultValue) {
@@ -590,14 +626,6 @@ void CommandHandler::CmdEdit(const std::string& args) {
         return;
     }
 
-    int idx = FindProfileIndex(target);
-    if (idx < 0) {
-        std::cout << "Profile not found: " << target << std::endl;
-        return;
-    }
-
-    auto& session = m_sessions[idx];
-    auto& p = session.config;
     std::transform(field.begin(), field.end(), field.begin(), ::tolower);
 
     using FieldApplier = std::function<bool(ProfileSession&, const std::string&)>;
@@ -635,13 +663,22 @@ void CommandHandler::CmdEdit(const std::string& args) {
         std::cout << "Unknown field: " << field << std::endl;
         return;
     }
-    if (!it->second(session, value)) return;
 
-    if (idx < Config::isize(m_configData.profiles)) {
-        m_configData.profiles[idx] = p;
+    std::lock_guard<std::mutex> operation(m_operationMutex);
+    int idx = FindProfileIndex(target);
+    if (idx < 0) {
+        std::cout << "Profile not found: " << target << std::endl;
+        return;
+    }
+    std::string name;
+    {
+        std::lock_guard<std::mutex> lock(m_sessionsMutex);
+        if (!it->second(m_sessions[idx], value)) return;
+        name = m_sessions[idx].config.name;
     }
     SaveConfig();
-    std::cout << "Profile [" << idx << "] " << p.name << " updated: " << field << " = " << value << std::endl;
+    NotifySessionsChanged();
+    std::cout << "Profile [" << idx << "] " << name << " updated: " << field << " = " << value << std::endl;
 }
 
 void CommandHandler::CmdDelete(const std::string& args) {
@@ -649,20 +686,30 @@ void CommandHandler::CmdDelete(const std::string& args) {
         std::cout << "Usage: delete <name or index>" << std::endl;
         return;
     }
+    std::lock_guard<std::mutex> operation(m_operationMutex);
     int idx = FindProfileIndex(args);
     if (idx < 0) {
         std::cout << "Profile not found: " << args << std::endl;
         return;
     }
 
-    std::string name = m_sessions[idx].config.name;
     DisconnectSession(idx);
-    m_sessions.erase(m_sessions.begin() + idx);
-    if (idx < Config::isize(m_configData.profiles)) {
-        m_configData.profiles.erase(m_configData.profiles.begin() + idx);
+    std::string name;
+    {
+        std::lock_guard<std::mutex> lock(m_sessionsMutex);
+        name = m_sessions[idx].config.name;
+        m_sessions.erase(m_sessions.begin() + idx);
+
+        // The profiles after it have moved up by one.
+        for (int i = idx; i < Config::isize(m_sessions); i++) {
+            const auto& connection = m_sessions[i].connection;
+            if (connection) connection->SetProfileIndex(i);
+            MessageSender::SetNetworkClient(i, connection ? connection->GetClient() : nullptr);
+        }
+        AppState::ProfileRemoved(idx);
     }
-    RebuildShortcuts();
     SaveConfig();
+    NotifySessionsChanged();
     std::cout << "Profile '" << name << "' deleted" << std::endl;
 }
 
@@ -700,19 +747,21 @@ void CommandHandler::CmdSave(const std::string& args) {
             return;
         }
     } else {
-        for (int i = 0; i < Config::isize(m_sessions); i++) {
-            if (m_sessions[i].unsaved) {
-                idx = i;
-                break;
-            }
-        }
-        if (idx < 0) {
+        const auto unsaved = FindSessions([](const ProfileSession& s) { return s.unsaved; });
+        if (unsaved.empty()) {
             std::cout << "No unsaved connection found. Use: save <name or index>" << std::endl;
             return;
         }
+        idx = unsaved.front();
     }
 
-    auto& session = m_sessions[idx];
+    ProfileSession session;
+    std::vector<ProfileConfig> existing;
+    {
+        std::lock_guard<std::mutex> lock(m_sessionsMutex);
+        session = m_sessions[idx];
+        existing = m_configData.profiles;
+    }
     if (session.config.host.empty() || session.config.key.empty()) {
         std::cout << "Session [" << idx << "] has no host or key — cannot save." << std::endl;
         return;
@@ -722,51 +771,37 @@ void CommandHandler::CmdSave(const std::string& args) {
         return;
     }
 
-    std::string nameInput;
-    std::string defaultName = session.config.host;
-    if (!PromptLine("Profile name", nameInput, defaultName)) return;
-    if (nameInput.empty()) nameInput = defaultName;
-
-    ProfileConfig p = session.config;
-    p.name = MakeUniqueName(nameInput, m_configData.profiles);
-
-    session.config.name = p.name;
-    session.unsaved = false;
-
-    m_configData.profiles.push_back(p);
+    std::string name;
+    if (!PromptLine("Profile name", name, session.config.host)) return;
+    name = MakeUniqueName(name, existing);
+    {
+        std::lock_guard<std::mutex> lock(m_sessionsMutex);
+        m_sessions[idx].config.name = name;
+        m_sessions[idx].unsaved = false;
+    }
     SaveConfig();
-    std::cout << "Session saved as profile [" << (Config::isize(m_configData.profiles) - 1) << "] '" << p.name << "'" << std::endl;
+    NotifySessionsChanged();
+    std::cout << "Session saved as profile [" << idx << "] '" << name << "'" << std::endl;
 }
 
 void CommandHandler::CmdClip() {
-    if (!HasAnyConnected()) {
-        std::cout << "Not connected to any profile." << std::endl;
-        return;
-    }
     std::string text = Clipboard::GetText();
     if (text.empty()) {
         std::cout << "Clipboard is empty." << std::endl;
         return;
     }
-    MessageSender::SendClipboardText(text);
-    std::cout << "Clipboard sent to remote." << std::endl;
+    std::cout << (MessageSender::SendClipboardText(text) ? "Clipboard sent to remote."
+                                                         : "Not connected to any profile.") << std::endl;
 }
 
 void CommandHandler::CmdReinstallHook() {
-#ifdef _WIN32
+    if (!m_reinstallHookCallback) return;
     std::cout << "Reinstalling keyboard hook..." << std::endl;
-    if (g_mainThreadId != 0) {
-        PostThreadMessage(g_mainThreadId, WM_REINSTALL_HOOK, 0, 0);
-        std::cout << "Keyboard hook reinstalled." << std::endl;
-    } else {
-        std::cout << "Error: Cannot reinstall hook (main thread not available)." << std::endl;
-    }
-#else
-    std::cout << "Keyboard hook is not available on this platform." << std::endl;
-#endif
+    m_reinstallHookCallback();
 }
 
 int CommandHandler::FindProfileIndex(const std::string& nameOrIndex) {
+    std::lock_guard<std::mutex> lock(m_sessionsMutex);
     try {
         int idx = std::stoi(nameOrIndex);
         if (idx >= 0 && idx < Config::isize(m_sessions)) {
@@ -785,15 +820,42 @@ int CommandHandler::FindProfileIndex(const std::string& nameOrIndex) {
 }
 
 void CommandHandler::AppendProfile(const ProfileConfig& p) {
-    ProfileSession session;
-    session.config = p;
-    m_sessions.push_back(std::move(session));
-    m_configData.profiles.push_back(p);
+    std::lock_guard<std::mutex> operation(m_operationMutex);
+    int index;
+    {
+        std::lock_guard<std::mutex> lock(m_sessionsMutex);
+        index = Config::isize(m_sessions);
+        m_sessions.push_back({p, nullptr, false});
+    }
     SaveConfig();
-    std::cout << "Profile added: [" << (Config::isize(m_sessions) - 1) << "] " << p.name << std::endl;
+    std::cout << "Profile added: [" << index << "] " << p.name << std::endl;
+}
+
+void CommandHandler::SetSpeechReader(const std::string& id) {
+    if (!Speech::SetReader(id)) return;
+    {
+        std::lock_guard<std::mutex> lock(m_sessionsMutex);
+        m_configData.speakThrough = id;
+    }
+    SaveConfig();
+}
+
+void CommandHandler::SetDirectNvda(bool direct) {
+    Speech::SetDirectNvda(direct);
+    {
+        std::lock_guard<std::mutex> lock(m_sessionsMutex);
+        m_configData.directNvdaSpeech = direct;
+    }
+    SaveConfig();
 }
 
 void CommandHandler::SaveConfig() {
+    std::lock_guard<std::mutex> lock(m_sessionsMutex);
+    m_configData.profiles.clear();
+    for (const auto& session : m_sessions) {
+        if (!session.unsaved) m_configData.profiles.push_back(session.config);
+    }
+
     if (m_configPath.empty()) {
         m_configPath = ConfigFile::DefaultPath();
         std::cout << "Creating config file: " << m_configPath << std::endl;

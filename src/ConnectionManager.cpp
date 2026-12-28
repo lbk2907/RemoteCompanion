@@ -4,58 +4,59 @@
 #include "Audio.h"
 #include "Clipboard.h"
 #include "Config.h"
-#ifdef _WIN32
 #include "AppState.h"
-#endif
 #include <iostream>
 #include <thread>
 #include <chrono>
 #include <functional>
 #include <unordered_map>
 
-extern std::atomic<bool> g_shutdown;
-
-
-
 ConnectionManager::ConnectionManager() {
     m_client = std::make_shared<NetworkClient>();
+    m_client->SetMessageHandler([this](const std::string& msg) { HandleIncomingMessage(msg); });
+    m_client->SetDisconnectCallback([this]() { HandleConnectionLost(); });
 }
 
 ConnectionManager::~ConnectionManager() {
     DEBUG_INFO("CONN", "ConnectionManager destructor called");
-    m_wantsConnection = false;
-    {
-        std::lock_guard<std::mutex> lock(m_reconnectMutex);
-        m_reconnectCv.notify_all();
-    }
+    StopWanting();
     if (m_reconnectThread.joinable()) m_reconnectThread.join();
 
-    if (m_client) {
-        if (m_client->IsConnected()) {
-            Audio::PlayWave("disconnected");
-        }
-        DEBUG_VERBOSE("CONN", "Disconnecting network client");
-        m_client->Disconnect();
-        m_client->SetDisconnectCallback(nullptr);
-        m_client->SetMessageHandler(nullptr);
-        DEBUG_VERBOSE("CONN", "Network client disconnected");
-    }
+    if (IsConnected()) Audio::PlayWave("disconnected");
+    m_client->Disconnect();
     DEBUG_INFO("CONN", "ConnectionManager destructor completed");
 }
 
+bool ConnectionManager::IsControlled() const {
+    const int index = m_profileIndex;
+    return index >= 0 && AppState::IsSendingKeys() && AppState::GetActiveProfile() == index;
+}
+
+bool ConnectionManager::ShouldPlay() const {
+    return !m_muteOnLocalControl || IsControlled();
+}
+
 bool ConnectionManager::ShouldPlaySpeech() const {
-    if (!m_speechEnabled) return false;
-#ifdef _WIN32
-    if (m_muteOnLocalControl && m_profileIndex >= 0 && AppState::GetActiveProfile() != m_profileIndex) {
-        return false;
-    }
-#endif
-    return true;
+    return m_speechEnabled && ShouldPlay();
+}
+
+bool ConnectionManager::ShouldPlaySounds() const {
+    return m_forwardAudio && ShouldPlay();
+}
+
+void ConnectionManager::HandleConnectionLost() {
+    // A connection that ends before the server has accepted it is a failed attempt, not a loss.
+    if (!m_protocolHandshakeComplete.exchange(false)) return;
+
+    DEBUG_INFO_F("CONN", "Connection of profile {} lost", m_profileIndex.load());
+    Audio::PlayWave("disconnected");
+    if (m_disconnectCallback) m_disconnectCallback();
+    TriggerReconnect();
 }
 
 void ConnectionManager::HandleIncomingMessage(std::string_view message) {
     json j = json::parse(message, nullptr, false);
-    if (j.is_null()) {
+    if (j.is_discarded() || !j.is_object()) {
         DEBUG_ERROR("CONN", "Failed to parse incoming message as JSON");
         return;
     }
@@ -65,24 +66,24 @@ void ConnectionManager::HandleIncomingMessage(std::string_view message) {
         {Config::MSG_TYPE_CHANNEL_JOINED, [](ConnectionManager& self, const json& msg) {
             DEBUG_INFO("CONN", "Successfully joined channel");
             DEBUG_VERBOSE_F("CONN", "Channel details: {}", msg.dump());
-            if (self.m_client) {
-                self.m_client->SendBrailleInfo();
-                self.m_protocolHandshakeComplete = true;
-                Audio::PlayWave("connected");
-                Speech::Speak("Connected", false);
-                DEBUG_INFO("CONN", "Protocol handshake complete");
-            }
+            self.m_client->SendBrailleInfo();
+            self.m_protocolHandshakeComplete = true;
+            Audio::PlayWave("connected");
+            Speech::Speak("Connected", false);
+            DEBUG_INFO("CONN", "Protocol handshake complete");
         }},
         {Config::MSG_TYPE_CANCEL, [](ConnectionManager& self, const json&) {
             DEBUG_VERBOSE("CONN", "Received speech cancel request");
-            if (self.ShouldPlaySpeech()) Speech::Stop();
+            if (!self.ShouldPlaySpeech()) return;
+            // While the user works on this computer, its screen reader may be reading something of its own.
+            if (self.IsControlled() || !Speech::UsesScreenReader()) Speech::Stop();
         }},
         {Config::MSG_TYPE_TONE, [](ConnectionManager& self, const json& msg) {
-            if (self.m_forwardAudio)
+            if (self.ShouldPlaySounds())
                 Audio::PlayTone(msg.value("hz", 440), msg.value("length", 100));
         }},
         {Config::MSG_TYPE_WAVE, [](ConnectionManager& self, const json& msg) {
-            if (!self.m_forwardAudio) return;
+            if (!self.ShouldPlaySounds()) return;
             std::string fileName = msg.value("fileName", "");
             if (!fileName.empty()) Audio::PlayWave(fileName);
         }},
@@ -115,16 +116,27 @@ void ConnectionManager::HandleIncomingMessage(std::string_view message) {
         }},
         {Config::MSG_TYPE_NVDA_NOT_CONNECTED, [](ConnectionManager& self, const json&) {
             DEBUG_INFO("CONN", "Remote NVDA is not connected");
-            if (self.ShouldPlaySpeech()) Speech::Speak("Remote NVDA is not connected", true);
+            if (self.ShouldPlaySpeech()) Speech::Speak("Remote NVDA is not connected", self.IsControlled());
+        }},
+        {Config::MSG_TYPE_ERROR, [](ConnectionManager& self, const json& msg) {
+            const std::string error = msg.value("message", msg.value("error", std::string()));
+            DEBUG_ERROR_F("CONN", "The server reported an error: {}", error);
+            if (error != Config::SERVER_ERROR_WRONG_KEY) return;
+            self.m_keyRefused = true;
+            Speech::Speak("The server refused the connection key", false);
         }},
     };
 
-    auto messageType = j.value("type", "");
-    auto it = dispatch.find(messageType);
-    if (it != dispatch.end()) {
-        it->second(*this, j);
-    } else if (!messageType.empty()) {
-        DEBUG_VERBOSE_F("CONN", "Unhandled message type: {}", messageType);
+    try {
+        auto messageType = j.value("type", "");
+        auto it = dispatch.find(messageType);
+        if (it != dispatch.end()) {
+            it->second(*this, j);
+        } else if (!messageType.empty()) {
+            DEBUG_VERBOSE_F("CONN", "Unhandled message type: {}", messageType);
+        }
+    } catch (const json::exception& e) {
+        DEBUG_ERROR_F("CONN", "Skipping a malformed message: {}", e.what());
     }
 }
 
@@ -151,7 +163,8 @@ bool ConnectionManager::PerformHandshake() {
     return true;
 }
 
-bool ConnectionManager::EstablishConnection(std::string_view host, int port, std::string_view key, std::string_view shortcut) {
+bool ConnectionManager::EstablishConnection(std::string_view host, int port, std::string_view key,
+                                            std::string_view shortcut, bool keepTrying) {
     auto sanitizedHost = Config::TrimWhitespace(std::string(host));
     auto sanitizedKey = Config::TrimWhitespace(std::string(key));
     auto sanitizedShortcut = Config::TrimWhitespace(std::string(shortcut));
@@ -159,6 +172,7 @@ bool ConnectionManager::EstablishConnection(std::string_view host, int port, std
     auto validation = Config::Validator::ValidateConnectionParams(sanitizedHost, port, sanitizedKey);
     if (!validation) {
         DEBUG_ERROR_F("CONN", "Connection parameter validation failed: {}", validation.errorMessage);
+        SetLastError(validation.errorMessage);
         return false;
     }
 
@@ -168,127 +182,120 @@ bool ConnectionManager::EstablishConnection(std::string_view host, int port, std
     m_params.key = std::move(sanitizedKey);
     m_params.shortcut = std::move(sanitizedShortcut);
 
-    m_wantsConnection = true;
-#ifndef ANDROID
+#ifndef __ANDROID__
     if (!m_reconnectThread.joinable()) {
         m_reconnectThread = std::thread(&ConnectionManager::ReconnectLoop, this);
     }
 #endif
 
-    return EstablishConnectionInternal();
+    const bool ok = EstablishConnectionInternal();
+    if (!ok && keepTrying) TriggerReconnect();
+    return ok;
 }
 
-bool ConnectionManager::Reconnect() {
-    if (m_params.host.empty()) {
-        DEBUG_ERROR("CONN", "Cannot reconnect - no connection parameters available");
-        return false;
-    }
-    if (m_client) m_client->Disconnect();
-    m_protocolHandshakeComplete = false;
-    return EstablishConnectionInternal();
+void ConnectionManager::StopWanting() {
+    std::lock_guard<std::mutex> lock(m_reconnectMutex);
+    m_wantsConnection = false;
+    m_reconnectCv.notify_all();
 }
 
 void ConnectionManager::Disconnect() {
     DEBUG_INFO("CONN", "Disconnecting...");
-    m_wantsConnection = false;
-    {
-        std::lock_guard<std::mutex> lock(m_reconnectMutex);
-        m_reconnectCv.notify_all();
-    }
-    if (m_client) {
-        m_client->Disconnect();
-    }
+    StopWanting();
+    m_client->Disconnect();
     m_protocolHandshakeComplete = false;
 }
 
+bool ConnectionManager::FailAttempt(const std::string& reason) {
+    DEBUG_ERROR_F("CONN", "Failed to connect: {}", reason);
+    m_client->Disconnect();
+    m_protocolHandshakeComplete = false;
+    SetLastError(reason);
+    return false;
+}
+
+void ConnectionManager::SetLastError(const std::string& reason) {
+    std::lock_guard<std::mutex> lock(m_lastErrorMutex);
+    m_lastError = reason;
+}
+
+std::string ConnectionManager::LastError() const {
+    std::lock_guard<std::mutex> lock(m_lastErrorMutex);
+    return m_lastError;
+}
+
 bool ConnectionManager::EstablishConnectionInternal() {
+    std::lock_guard<std::mutex> attemptLock(m_attemptMutex);
+    if (IsConnected()) return true;
+
     DEBUG_INFO_F("CONN", "Attempting to connect to {}:{}", m_params.host, m_params.port);
-    
-    if (!m_client->Connect(m_params.host, m_params.port)) {
-        DEBUG_ERROR("CONN", "Failed to connect to server");
-        return false;
+
+    // What is left of a lost connection has to be freed before a new one can start.
+    m_client->Disconnect();
+    m_protocolHandshakeComplete = false;
+    m_keyRefused = false;
+    SetLastError("");
+
+    if (!m_client->Connect(m_params.host, m_params.port, [this] { return !m_wantsConnection; })) {
+        return FailAttempt(m_client->LastError());
     }
-    
-    DEBUG_VERBOSE("CONN", "Setting up message handler");
-    m_client->SetMessageHandler([this](const std::string& msg) {
-        HandleIncomingMessage(msg);
-    });
-    
-    DEBUG_VERBOSE("CONN", "Starting receiver threads");
+
     m_client->StartReceiving();
-    
+
     DEBUG_VERBOSE("CONN", "Performing protocol handshake");
     if (!PerformHandshake()) {
-        DEBUG_ERROR("CONN", "Protocol handshake failed - cleaning up");
-        m_client->Disconnect();
-        return false;
+        return FailAttempt("the server closed the connection");
     }
-    
+
     DEBUG_VERBOSE("CONN", "Waiting for handshake to complete");
     for (int i = 0; i < Config::HANDSHAKE_MAX_ATTEMPTS; ++i) {
         if (m_protocolHandshakeComplete) {
             DEBUG_INFO("CONN", "Connection established successfully");
             return true;
         }
+        if (m_keyRefused) return FailAttempt("the server refused the connection key");
+        if (!m_client->IsConnected()) return FailAttempt("the server closed the connection");
+        if (!m_wantsConnection) return FailAttempt("cancelled");
         std::this_thread::sleep_for(std::chrono::milliseconds(Config::HANDSHAKE_RETRY_INTERVAL_MS));
     }
-    
-    DEBUG_ERROR("CONN", "Handshake timeout - cleaning up");
-    m_client->Disconnect();
-    return false;
+
+    return FailAttempt("the server did not answer in time");
 }
 
 bool ConnectionManager::IsConnected() const {
-    return m_client && m_client->IsConnected() && m_protocolHandshakeComplete;
-}
-
-void ConnectionManager::SetDisconnectCallback(std::function<void()> callback) {
-    m_disconnectCallback = callback;
-    if (m_client) {
-        m_client->SetDisconnectCallback([this]() {
-            m_protocolHandshakeComplete = false;
-            if (m_disconnectCallback) m_disconnectCallback();
-            TriggerReconnect();
-        });
-    }
+    return m_client->IsConnected() && m_protocolHandshakeComplete;
 }
 
 void ConnectionManager::TriggerReconnect() {
-    if (!m_wantsConnection) return;
+    // Trying again with a key the server refuses would only fail again.
+    if (!m_wantsConnection || m_keyRefused) return;
     std::lock_guard<std::mutex> lock(m_reconnectMutex);
     m_reconnectPending = true;
-    m_reconnectCv.notify_one();
+    m_reconnectCv.notify_all();
 }
 
 void ConnectionManager::ReconnectLoop() {
+    std::unique_lock<std::mutex> lock(m_reconnectMutex);
     while (true) {
-        {
-            std::unique_lock<std::mutex> lock(m_reconnectMutex);
-            m_reconnectCv.wait(lock, [this] {
-                return m_reconnectPending || !m_wantsConnection;
-            });
-            if (!m_wantsConnection) break;
-            m_reconnectPending = false;
-        }
+        m_reconnectCv.wait(lock, [this] { return m_reconnectPending || !m_wantsConnection; });
+        if (!m_wantsConnection) break;
+        m_reconnectPending = false;
 
-        while (m_wantsConnection) {
-            DEBUG_INFO_F("CONN", "Auto-reconnect: waiting 5s before retrying profile {}", m_profileIndex);
-            {
-                std::unique_lock<std::mutex> lock(m_reconnectMutex);
-                m_reconnectCv.wait_for(lock, std::chrono::seconds(5),
-                    [this] { return !m_wantsConnection; });
-            }
-            if (!m_wantsConnection) break;
+        m_reconnectCv.wait_for(lock, std::chrono::seconds(Config::RECONNECT_DELAY_SECONDS),
+                               [this] { return !m_wantsConnection; });
+        if (!m_wantsConnection) break;
 
-            DEBUG_INFO_F("CONN", "Auto-reconnect: attempting to reconnect profile {}", m_profileIndex);
-            bool ok = EstablishConnectionInternal();
-            if (ok) {
-                DEBUG_INFO_F("CONN", "Auto-reconnect: profile {} reconnected", m_profileIndex);
-                if (m_reconnectCallback) m_reconnectCallback();
-                break;
-            }
-            DEBUG_INFO_F("CONN", "Auto-reconnect: profile {} failed, will retry", m_profileIndex);
+        lock.unlock();
+        const int profile = m_profileIndex;
+        DEBUG_INFO_F("CONN", "Auto-reconnect: attempting to reconnect profile {}", profile);
+        if (EstablishConnectionInternal()) {
+            DEBUG_INFO_F("CONN", "Auto-reconnect: profile {} reconnected", profile);
+            if (m_reconnectCallback) m_reconnectCallback();
+        } else {
+            DEBUG_INFO_F("CONN", "Auto-reconnect: profile {} failed", profile);
+            TriggerReconnect();
         }
+        lock.lock();
     }
     DEBUG_INFO("CONN", "ReconnectLoop exiting");
 }

@@ -1,17 +1,24 @@
 #pragma once
-#include <vector>
+#include <atomic>
+#include <mutex>
 #include <string>
+#include <vector>
 
+// The state is changed by the keyboard and the profile list, and read by every connection's own thread.
 class AppState {
 private:
-    static int g_activeProfile;
-    static bool g_forwardingKeys;
-    static bool g_releasingKeys;
+    static std::atomic<int> g_activeProfile;
+    static std::atomic<bool> g_forwardingKeys;
+    static std::atomic<bool> g_releasingKeys;
     static std::vector<int> g_connectedProfiles;
     static std::vector<std::string> g_profileNames;
+    static std::recursive_mutex g_mutex;
 
+    static void ActivateProfile(int profileIndex);
+    static void StopForwarding();
     static void ReleaseAllKeys();
     static void AnnounceProfile(int profileIndex);
+    static std::string ProfileName(int profileIndex);
 
 public:
     static bool IsSendingKeys();
@@ -19,6 +26,8 @@ public:
     static void ToggleForwarding();
     static void CycleProfile();
     static void SetConnectedProfiles(const std::vector<int>& indices, const std::vector<std::string>& names);
+    // Keeps the active profile when a profile before it is deleted and the ones after it move up.
+    static void ProfileRemoved(int profileIndex);
     static bool IsReleasingKeys();
     static int GetActiveProfile();
 };

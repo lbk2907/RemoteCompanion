@@ -388,10 +388,7 @@ static void HandleKeyEvent(uint32_t evdevCode, int value) {
 
 void LinuxKeyboardGrab::OnExit() {
     g_shutdown = true;
-    if (g_wakeupPipe[1] >= 0) {
-        char b = 'q';
-        write(g_wakeupPipe[1], &b, 1);
-    }
+    WakeMessageLoop();
 }
 
 void LinuxKeyboardGrab::OnClipboardShortcut() {
@@ -400,8 +397,7 @@ void LinuxKeyboardGrab::OnClipboardShortcut() {
         Speech::Speak("Clipboard is empty", false);
         return;
     }
-    MessageSender::SendClipboardText(text);
-    Speech::Speak("Clipboard sent", false);
+    Speech::Speak(MessageSender::SendClipboardText(text) ? "Clipboard sent" : "Not connected", false);
 }
 
 bool LinuxKeyboardGrab::Install() {
@@ -456,9 +452,9 @@ void LinuxKeyboardGrab::Reinstall() {
     DEBUG_INFO("LKG", "Linux keyboard grab reinstalled");
 }
 
-void LinuxKeyboardGrab::NotifyConnectionLost() {
+void LinuxKeyboardGrab::WakeMessageLoop() {
     if (g_wakeupPipe[1] >= 0) {
-        char b = 'c';
+        char b = 'w';
         write(g_wakeupPipe[1], &b, 1);
     }
 }
@@ -472,6 +468,8 @@ void LinuxKeyboardGrab::RunMessageLoop() {
     bool repeatDelayDone = false;
 
     while (!g_shutdown) {
+        RunPendingRequests();
+
         std::vector<pollfd> fds;
 
         fds.push_back({g_wakeupPipe[0], POLLIN, 0});
@@ -497,8 +495,7 @@ void LinuxKeyboardGrab::RunMessageLoop() {
         if (fds[0].revents & POLLIN) {
             char buf[16];
             read(g_wakeupPipe[0], buf, sizeof(buf));
-            DEBUG_INFO("LKG", "Wakeup pipe triggered, exiting message loop");
-            break;
+            continue;
         }
 
         size_t devBase = (g_inotifyFd >= 0) ? 2 : 1;

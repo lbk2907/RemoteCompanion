@@ -5,27 +5,6 @@
 #include <thread>
 #include <chrono>
 
-template<typename F>
-class ScopeGuard {
-private:
-    F cleanup_;
-    bool active_;
-public:
-    explicit ScopeGuard(F&& f) : cleanup_(std::move(f)), active_(true) {}
-    ~ScopeGuard() { if (active_) cleanup_(); }
-    void dismiss() { active_ = false; }
-    ScopeGuard(const ScopeGuard&) = delete;
-    ScopeGuard& operator=(const ScopeGuard&) = delete;
-    ScopeGuard(ScopeGuard&& other) noexcept : cleanup_(std::move(other.cleanup_)), active_(other.active_) {
-        other.active_ = false;
-    }
-};
-
-template<typename F>
-ScopeGuard<F> make_scope_guard(F&& f) {
-    return ScopeGuard<F>(std::forward<F>(f));
-}
-
 NetworkClient::NetworkClient() {
 }
 
@@ -33,12 +12,12 @@ NetworkClient::~NetworkClient() {
     Disconnect();
 }
 
-bool NetworkClient::Connect(const std::string& host, int port) {
+bool NetworkClient::Connect(const std::string& host, int port, const SSLClient::CancelCheck& cancelled) {
     if (m_connectionState.IsConnected()) {
         return true;
     }
 
-    if (m_sslClient.Connect(host, port)) {
+    if (m_sslClient.Connect(host, port, cancelled)) {
         m_connectionState.TransitionTo(ConnectionState::Status::Connected);
         return true;
     }
@@ -46,52 +25,34 @@ bool NetworkClient::Connect(const std::string& host, int port) {
     return false;
 }
 
-void NetworkClient::Disconnect() {
-    bool expected = false;
-    if (!m_disconnectInProgress.compare_exchange_strong(expected, true)) {
-        DEBUG_VERBOSE("NETWORK", "Disconnect already in progress, skipping");
-        return;
-    }
-    
-    auto disconnectGuard = make_scope_guard([&] {
-        m_disconnectInProgress.store(false);
-    });
-    
-    DEBUG_INFO("NETWORK", "Starting disconnect sequence");
-    
-    try {
+void NetworkClient::MarkDisconnected() {
+    {
+        std::lock_guard<std::mutex> lock(m_sendMutex);
         m_connectionState.TransitionTo(ConnectionState::Status::Disconnected);
-        DEBUG_VERBOSE("NETWORK", "Notifying sender thread");
-        m_sendCondition.notify_all();
-
-        DEBUG_VERBOSE("NETWORK", "Closing SSL connection");
-        m_sslClient.Disconnect();
-
-        DEBUG_VERBOSE("NETWORK", "Stopping worker threads");
-        m_threadPool.StopAll();
-
-        DEBUG_VERBOSE("NETWORK", "Clearing send queue");
-        {
-            std::lock_guard<std::mutex> lock(m_sendMutex);
-            size_t queueSize = m_sendQueue.size();
-            while (!m_sendQueue.empty()) {
-                m_sendQueue.pop();
-            }
-            if (queueSize > 0) {
-                DEBUG_VERBOSE_F("NETWORK", "Cleared {} unsent messages from queue", queueSize);
-            }
-        }
-
-        DEBUG_INFO("NETWORK", "Disconnect sequence completed successfully");
-
-        if (m_disconnectCallback) {
-            DEBUG_VERBOSE("NETWORK", "Triggering disconnect callback");
-            m_disconnectCallback();
-        }
-        
-    } catch (...) {
-        DEBUG_ERROR("NETWORK", "Exception occurred during disconnect - continuing cleanup");
     }
+    m_sendCondition.notify_all();
+}
+
+void NetworkClient::Disconnect() {
+    std::lock_guard<std::mutex> disconnectLock(m_disconnectMutex);
+    DEBUG_INFO("NETWORK", "Starting disconnect sequence");
+
+    m_closing = true;
+    MarkDisconnected();
+
+    DEBUG_VERBOSE("NETWORK", "Stopping worker threads");
+    m_threadPool.StopAll();
+
+    DEBUG_VERBOSE("NETWORK", "Closing SSL connection");
+    m_sslClient.Disconnect();
+
+    {
+        std::lock_guard<std::mutex> lock(m_sendMutex);
+        m_sendQueue = {};
+    }
+    m_closing = false;
+
+    DEBUG_INFO("NETWORK", "Disconnect sequence completed successfully");
 }
 
 bool NetworkClient::SendRawMessage(const std::string& message) {
@@ -128,34 +89,28 @@ void NetworkClient::SetDisconnectCallback(std::function<void()> callback) {
 
 void NetworkClient::SenderThreadLoop() {
     DEBUG_INFO("NETWORK", "Sender thread started");
-    
-    while (m_connectionState.IsConnected()) {
-        std::unique_lock<std::mutex> lock(m_sendMutex);
-        
-        m_sendCondition.wait(lock, [this] { 
-            return !m_connectionState.IsConnected() || !m_sendQueue.empty(); 
-        });
-        
-        while (!m_sendQueue.empty() && m_connectionState.IsConnected()) {
-            auto message = m_sendQueue.front();
+
+    while (true) {
+        std::string message;
+        {
+            std::unique_lock<std::mutex> lock(m_sendMutex);
+            m_sendCondition.wait(lock, [this] {
+                return !m_connectionState.IsConnected() || !m_sendQueue.empty();
+            });
+            if (!m_connectionState.IsConnected()) break;
+            message = std::move(m_sendQueue.front());
             m_sendQueue.pop();
-            lock.unlock();
-            
-            auto result = m_sslClient.Send(message.c_str(), static_cast<int>(message.length()));
-            
-            if (result < 0) {
-                DEBUG_ERROR("NETWORK", "SSL send failed");
-                m_connectionState.TransitionTo(ConnectionState::Status::Disconnected);
-                break;
-            }
-            
-            DEBUG_VERBOSE_F("NETWORK", "Actually sent: {} (bytes: {})", 
-                           message.substr(0, message.length()-1), result);
-            
-            lock.lock();
         }
+
+        if (m_sslClient.Send(message.c_str(), static_cast<int>(message.length())) < 0) {
+            DEBUG_ERROR("NETWORK", "SSL send failed");
+            MarkDisconnected();
+            break;
+        }
+
+        DEBUG_VERBOSE_F("NETWORK", "Actually sent: {}", message.substr(0, message.length() - 1));
     }
-    
+
     DEBUG_INFO("NETWORK", "Sender thread terminated");
 }
 
@@ -198,14 +153,14 @@ void NetworkClient::ReceiverThreadLoop() {
             } else {
                  DEBUG_ERROR("NETWORK", "SSL receive failed");
             }
-            m_connectionState.TransitionTo(ConnectionState::Status::Disconnected);
-            if (m_disconnectCallback) {
-                m_disconnectCallback();
-            }
             break;
         }
     }
-    
+
+    // Whichever thread noticed the end, a lost connection is reported here, once.
+    MarkDisconnected();
+    if (!m_closing && m_disconnectCallback) m_disconnectCallback();
+
     DEBUG_INFO("NETWORK", "Receiver thread terminated");
 }
 

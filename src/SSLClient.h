@@ -1,4 +1,6 @@
 #pragma once
+#include <functional>
+#include <mutex>
 #include <string>
 #include <mbedtls/net_sockets.h>
 #include <mbedtls/ssl.h>
@@ -15,20 +17,28 @@ private:
     mbedtls_entropy_context m_entropy;
     mbedtls_ctr_drbg_context m_ctr_drbg;
     std::string m_serverName;
+    std::string m_lastError;
     ConnectionState::StateManager m_connectionState;
+    mutable std::mutex m_ioMutex;
 
 public:
+    using CancelCheck = std::function<bool()>;
+
     SSLClient();
     ~SSLClient();
     
-    bool Connect(const std::string& host, int port);
+    bool Connect(const std::string& host, int port, const CancelCheck& cancelled = nullptr);
     void Disconnect();
     bool IsConnected() const;
+    const std::string& LastError() const { return m_lastError; }
     
     int Send(const char* data, int length);
     int Receive(char* buffer, int bufferSize);
     
 private:
     bool InitializeSSL();
+    bool Handshake(const CancelCheck& cancelled);
+    void InitContexts();
     void CleanupSSL();
+    bool Fail(const std::string& reason);
 };

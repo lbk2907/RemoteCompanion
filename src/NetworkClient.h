@@ -18,7 +18,8 @@ private:
     ConnectionState::StateManager m_connectionState;
     std::function<void(const std::string&)> m_messageHandler;
     std::function<void()> m_disconnectCallback;
-    std::atomic<bool> m_disconnectInProgress{false};
+    std::mutex m_disconnectMutex;
+    std::atomic<bool> m_closing{false};
 
     std::queue<std::string> m_sendQueue;
     std::mutex m_sendMutex;
@@ -26,14 +27,17 @@ private:
     ThreadManager::ThreadPool m_threadPool;
 
     bool SendRawMessage(const std::string& message);
+    void MarkDisconnected();
     void SenderThreadLoop();
     void ReceiverThreadLoop();
 
 public:
     NetworkClient();
     ~NetworkClient();
-    bool Connect(const std::string& host, int port);
+    bool Connect(const std::string& host, int port, const SSLClient::CancelCheck& cancelled = nullptr);
+    // Closes the connection on request. The disconnect callback is only for a connection that was lost.
     void Disconnect();
+    const std::string& LastError() const { return m_sslClient.LastError(); }
     bool IsConnected() const { return m_connectionState.IsConnected() && m_sslClient.IsConnected(); }
     bool SendJsonMessage(const json& message);
     void SetMessageHandler(std::function<void(const std::string&)> handler);

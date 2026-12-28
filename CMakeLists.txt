@@ -45,17 +45,6 @@ FetchContent_Declare(mbedtls
     GIT_SHALLOW TRUE
 )
 
-set(SRAL_BUILD_SHARED OFF CACHE BOOL "Build SRAL as shared library" FORCE)
-set(SRAL_BUILD_STATIC ON CACHE BOOL "Build SRAL as static library" FORCE)
-set(BUILD_SRAL_TEST OFF CACHE BOOL "Build SRAL examples/tests" FORCE)
-set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL" CACHE STRING "MSVC runtime library" FORCE)
-
-FetchContent_Declare(sral
-    GIT_REPOSITORY https://github.com/m1maker/sral.git
-    GIT_TAG main
-    GIT_SHALLOW TRUE
-)
-
 set(ENABLE_PROGRAMS OFF)
 set(ENABLE_TESTING OFF)
 set(MBEDTLS_FATAL_WARNINGS OFF)
@@ -67,7 +56,50 @@ set(DISABLE_PACKAGE_CONFIG_AND_INSTALL ON)
 
 FetchContent_MakeAvailable(mbedtls)
 
-FetchContent_MakeAvailable(sral)
+if(CMAKE_GENERATOR_PLATFORM)
+    set(TARGET_ARCH ${CMAKE_GENERATOR_PLATFORM})
+else()
+    set(TARGET_ARCH ${CMAKE_SYSTEM_PROCESSOR})
+endif()
+if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR "Prism, which speaks for the program, has 64-bit versions only")
+elseif(TARGET_ARCH MATCHES "^(ARM64|arm64|aarch64)$")
+    set(TARGET_ARCH arm64)
+else()
+    set(TARGET_ARCH x64)
+endif()
+
+# Prism is taken ready-made from its release. To use a copy that is already on the computer, configure with
+# -DFETCHCONTENT_SOURCE_DIR_PRISM=<the folder its zip was extracted to>.
+set(PRISM_VERSION "0.18.4")
+set(PRISM_SHA256_windows_x64 623ab4d0efb00d0cd278ed9e6c79c96b60951d285bf2ba8524ce4b718d003520)
+set(PRISM_SHA256_windows_arm64 174693d98330600cfdd0b67fea84846c3bee93ad48b563c1e1ae6104d47ca0c9)
+set(PRISM_SHA256_linux_x64 a779b010d291f6148a2b99d4459fb92547a1715922296b4b86ee135318d1356d)
+set(PRISM_SHA256_linux_arm64 29dec5692d0f7b3a95fa76da9cc92bfdc73698d0706c31d740b204967da925af)
+if(WIN32)
+    set(PRISM_PLATFORM windows)
+else()
+    set(PRISM_PLATFORM linux)
+endif()
+FetchContent_Declare(prism
+    URL https://github.com/ethindp/prism/releases/download/v${PRISM_VERSION}/prism-${PRISM_PLATFORM}-${TARGET_ARCH}.zip
+    URL_HASH SHA256=${PRISM_SHA256_${PRISM_PLATFORM}_${TARGET_ARCH}}
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+FetchContent_MakeAvailable(prism)
+
+add_library(prism SHARED IMPORTED)
+target_include_directories(prism INTERFACE ${prism_SOURCE_DIR}/include)
+if(WIN32)
+    set_target_properties(prism PROPERTIES
+        IMPORTED_LOCATION ${prism_SOURCE_DIR}/dynamic/release/bin/prism.dll
+        IMPORTED_IMPLIB ${prism_SOURCE_DIR}/dynamic/release/lib/prism.lib
+    )
+else()
+    set_target_properties(prism PROPERTIES
+        IMPORTED_LOCATION ${prism_SOURCE_DIR}/dynamic/release/lib/libprism.so
+    )
+endif()
 
 if(WIN32)
     FetchContent_Declare(nvda_controller_client
@@ -84,6 +116,7 @@ set(COMMON_SOURCES
     src/SSLClient.cpp
     src/Debug.cpp
     src/Speech.cpp
+    src/NvdaController.cpp
     src/Audio.cpp
     src/Clipboard.cpp
     src/ConfigFile.cpp
@@ -110,8 +143,7 @@ endif()
 add_executable(nvda_remote_companion ${COMMON_SOURCES})
 
 target_include_directories(nvda_remote_companion PRIVATE src)
-target_include_directories(nvda_remote_companion PRIVATE ${sral_SOURCE_DIR}/include)
-target_link_libraries(nvda_remote_companion PRIVATE mbedtls mbedcrypto mbedx509 nlohmann_json::nlohmann_json SRAL_static)
+target_link_libraries(nvda_remote_companion PRIVATE mbedtls mbedcrypto mbedx509 nlohmann_json::nlohmann_json prism)
 
 target_compile_definitions(nvda_remote_companion PRIVATE
     NLOHMANN_JSON_DISABLE_ENUM_SERIALIZATION
@@ -119,30 +151,16 @@ target_compile_definitions(nvda_remote_companion PRIVATE
     JSON_USE_IMPLICIT_CONVERSIONS=0
     JSON_DIAGNOSTICS=0
     NDEBUG
-    SRAL_STATIC
     _FORTIFY_SOURCE=0
 )
 
 if(WIN32)
-    target_link_libraries(nvda_remote_companion PRIVATE user32 uiautomationcore winmm shell32)
+    target_link_libraries(nvda_remote_companion PRIVATE user32 winmm shell32 ws2_32)
     target_compile_definitions(nvda_remote_companion PRIVATE
         WIN32_LEAN_AND_MEAN
         NOMINMAX
         _WIN32_WINNT=0x0601
     )
-else()
-    find_library(SPEECHD_LIB speechd)
-    find_library(BRLAPI_LIB brlapi)
-    
-    if(SPEECHD_LIB)
-        target_link_libraries(nvda_remote_companion PRIVATE ${SPEECHD_LIB})
-    endif()
-    
-    if(BRLAPI_LIB)
-        target_link_libraries(nvda_remote_companion PRIVATE ${BRLAPI_LIB})
-    else()
-        message(WARNING "BrlAPI library not found. Install with: sudo apt install libbrlapi-dev")
-    endif()
 endif()
 
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
@@ -157,36 +175,28 @@ endif()
 set_target_properties(nvda_remote_companion PROPERTIES
     WIN32_EXECUTABLE FALSE
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin
+    BUILD_WITH_INSTALL_RPATH ON
+    INSTALL_RPATH "$ORIGIN"
+)
+
+# The program looks for these beside itself.
+add_custom_command(TARGET nvda_remote_companion POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:prism> $<TARGET_FILE_DIR:nvda_remote_companion>
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${prism_SOURCE_DIR}/LICENSES
+            $<TARGET_FILE_DIR:nvda_remote_companion>/prism-licenses
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${prism_SOURCE_DIR}/NOTICE
+            $<TARGET_FILE_DIR:nvda_remote_companion>/prism-licenses/NOTICE
+    COMMENT "Copying Prism to the binary directory"
 )
 
 if(WIN32)
-    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
-        if(CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|aarch64")
-            set(NVDA_ARCH_DIR "ARM64")
-        else()
-            set(NVDA_ARCH_DIR "x64")
-        endif()
+    if(TARGET_ARCH STREQUAL "arm64")
+        set(NVDA_ARCH_DIR "ARM64")
     else()
-        set(NVDA_ARCH_DIR "x86")
+        set(NVDA_ARCH_DIR "x64")
     endif()
-    
-    if(CMAKE_GENERATOR_PLATFORM)
-        if(CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64")
-            set(NVDA_ARCH_DIR "ARM64")
-        elseif(CMAKE_GENERATOR_PLATFORM STREQUAL "x64")
-            set(NVDA_ARCH_DIR "x64")
-        elseif(CMAKE_GENERATOR_PLATFORM STREQUAL "Win32")
-            set(NVDA_ARCH_DIR "x86")
-        endif()
-    endif()
-    
     message(STATUS "Using NVDA Controller Client from: ${NVDA_ARCH_DIR}")
-    
-    FetchContent_GetProperties(nvda_controller_client)
-    if(NOT nvda_controller_client_POPULATED)
-        FetchContent_Populate(nvda_controller_client)
-    endif()
-    
+
     add_custom_command(TARGET nvda_remote_companion POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${nvda_controller_client_SOURCE_DIR}/${NVDA_ARCH_DIR}/nvdaControllerClient.dll

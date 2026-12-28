@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <sstream>
 #include <unordered_map>
+#include <utility>
 
 #define CTRL_KEY_1 VK_CONTROL
 #define CTRL_KEY_2 VK_LCONTROL
@@ -24,6 +25,7 @@ ShortcutConfig KeyboardState::g_reconnectShortcut;
 ShortcutConfig KeyboardState::g_clipboardShortcut;
 ShortcutConfig KeyboardState::g_forwardKeysShortcut;
 std::vector<PressedKey> KeyboardState::g_pressedKeyDetails;
+std::mutex KeyboardState::g_pressedKeysMutex;
 
 bool KeyboardState::IsControlKey(NativeKeyType vkCode) {
     return vkCode == CTRL_KEY_1 || vkCode == CTRL_KEY_2 || vkCode == CTRL_KEY_3;
@@ -245,6 +247,7 @@ void KeyboardState::ResetModifiers() {
 }
 
 void KeyboardState::TrackKeyPress(NativeKeyType vkCode, NativeScanType scanCode, bool extended) {
+    std::lock_guard<std::mutex> lock(g_pressedKeysMutex);
     for (const auto& pk : g_pressedKeyDetails) {
         if (pk.vkCode == vkCode) return;
     }
@@ -252,6 +255,7 @@ void KeyboardState::TrackKeyPress(NativeKeyType vkCode, NativeScanType scanCode,
 }
 
 bool KeyboardState::TrackKeyRelease(NativeKeyType vkCode) {
+    std::lock_guard<std::mutex> lock(g_pressedKeysMutex);
     auto it = std::remove_if(g_pressedKeyDetails.begin(), g_pressedKeyDetails.end(),
                              [vkCode](const PressedKey& key) { return key.vkCode == vkCode; });
     if (it == g_pressedKeyDetails.end()) return false;
@@ -259,12 +263,9 @@ bool KeyboardState::TrackKeyRelease(NativeKeyType vkCode) {
     return true;
 }
 
-const std::vector<PressedKey>& KeyboardState::GetAllPressedKeys() {
-    return g_pressedKeyDetails;
-}
-
-void KeyboardState::ClearPressedKeys() {
-    g_pressedKeyDetails.clear();
+std::vector<PressedKey> KeyboardState::TakePressedKeys() {
+    std::lock_guard<std::mutex> lock(g_pressedKeysMutex);
+    return std::exchange(g_pressedKeyDetails, {});
 }
 
 void KeyboardState::ApplyGlobalShortcuts(const ConfigFileData& cfg) {

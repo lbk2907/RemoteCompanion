@@ -9,9 +9,9 @@ public:
     void Uninstall() override;
     void Reinstall() override;
     void RunMessageLoop() override;
-    void NotifyConnectionLost() override;
 
 protected:
+    void WakeMessageLoop() override;
     void OnExit() override;
     void OnClipboardShortcut() override;
 };
